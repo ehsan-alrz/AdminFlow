@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AdminFlow.API/AdminFlow.API.csproj" />
+    <Project Path="src/AdminFlow.Application/AdminFlow.Application.csproj" />
+    <Project Path="src/AdminFlow.Domain/AdminFlow.Domain.csproj" />
+    <Project Path="src/AdminFlow.Infrastructure/AdminFlow.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AdminFlow.ArchitectureTests/AdminFlow.ArchitectureTests.csproj" />
+    <Project Path="tests/AdminFlow.UnitTests/AdminFlow.UnitTests.csproj" />
+  </Folder>
+</Solution>
