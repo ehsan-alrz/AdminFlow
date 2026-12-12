@@ -25,6 +25,19 @@ if (app.Environment.IsDevelopment())
 using (var scope = app.Services.CreateScope())
 {
     await RoleSeeder.SeedRolesAsync(scope.ServiceProvider);
+
+    if (app.Environment.IsDevelopment())
+    {
+        var email = app.Configuration["SeedAdmin:Email"];
+        var password = app.Configuration["SeedAdmin:Password"];
+        var fullName = app.Configuration["SeedAdmin:FullName"] ?? "System Administrator";
+
+        if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(password))
+        {
+            await AdminSeeder.SeedAdminAsync(scope.ServiceProvider, email, password, fullName);
+        }
+    }
+
 }
 
 app.UseHttpsRedirection();
