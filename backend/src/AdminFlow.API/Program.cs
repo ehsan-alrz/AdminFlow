@@ -1,4 +1,5 @@
 using AdminFlow.Infrastructure;
+using AdminFlow.Infrastructure.Seeding;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,6 +20,11 @@ var app = builder.Build();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+}
+
+using (var scope = app.Services.CreateScope())
+{
+    await RoleSeeder.SeedRolesAsync(scope.ServiceProvider);
 }
 
 app.UseHttpsRedirection();
