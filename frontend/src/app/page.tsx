@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { SignOutButton } from "@/components/sign-out-button";
 
@@ -17,7 +18,12 @@ export default async function Home() {
             <h1 className="text-2xl font-semibold text-gray-900">AdminFlow</h1>
             <p className="text-sm text-gray-600">Signed in as {user.fullName}</p>
           </div>
-          <SignOutButton />
+          <div className="flex items-center gap-4">
+            <Link href="/departments" className="text-sm text-blue-600 hover:underline">
+              Departments
+            </Link>
+            <SignOutButton />
+          </div>
         </header>
 
         <section className="rounded-xl bg-white p-6 shadow">

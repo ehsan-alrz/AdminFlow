@@ -21,6 +21,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AdminFlow.Domain\AdminFlow.Domain.csproj" />
     <ProjectReference Include="..\..\src\AdminFlow.Application\AdminFlow.Application.csproj" />
+    <ProjectReference Include="..\..\src\AdminFlow.API\AdminFlow.API.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
 </Project>

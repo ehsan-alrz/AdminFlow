@@ -1,3 +1,6 @@
+# Local task trackers (kept on disk, not pushed)
+docs/backend-tasks.md
+docs/frontend-tasks.md
 # Docker secrets
 docker/.env
 # Local appsettings

@@ -7,6 +7,13 @@
   permissions: string[];
 };
 
+export type Department = {
+  id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+};
+
 export async function login(email: string, password: string): Promise<CurrentUser | null> {
   const res = await fetch("/api/auth/login", {
     method: "POST",
