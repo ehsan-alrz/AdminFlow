@@ -48,11 +48,21 @@ check(
   `status=${page.status}`,
 );
 
+const meResponse = await fetch(`${app}/api/auth/me`, { headers: { cookie } });
+const me = meResponse.ok ? await meResponse.json() : null;
+check("current user resolves for the stamping check", Boolean(me?.id), `status=${meResponse.status}`);
+
 const subject = `SMK transaction ${Math.floor(Math.random() * 90000) + 10000}`;
 const created = await fetch(`${app}/api/transactions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie },
-  body: JSON.stringify({ subject, body: "Smoke test body." }),
+  body: JSON.stringify({
+    subject,
+    body: "Smoke test body.",
+    // must be ignored: the server stamps these from the session
+    createdByUserId: crypto.randomUUID(),
+    departmentId: crypto.randomUUID(),
+  }),
 });
 const createdBody = created.status === 201 ? await created.json() : null;
 check(
@@ -64,6 +74,21 @@ check(
   "created transaction echoes the subject",
   createdBody?.subject === subject,
   `subject=${createdBody?.subject ?? "-"}`,
+);
+check(
+  "creator is stamped from the session, not the request body",
+  Boolean(createdBody?.createdByUserId) && createdBody?.createdByUserId === me?.id,
+  `createdBy=${createdBody?.createdByUserId ?? "-"}`,
+);
+check(
+  "department is stamped from the session, not the request body",
+  createdBody?.departmentId === me?.departmentId,
+  `department=${createdBody?.departmentId ?? "null"}`,
+);
+check(
+  "Location header points at the new transaction",
+  created.headers.get("location") === `/api/transactions/${createdBody?.id}`,
+  `location=${created.headers.get("location") ?? "-"}`,
 );
 
 const invalid = await fetch(`${app}/api/transactions`, {
