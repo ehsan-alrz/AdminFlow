@@ -11,7 +11,7 @@
 
 ## Task #1 — Upgrade ASP.NET Core Identity packages to 10.0.16
 
-**Status:** Not started
+**Status:** Done
 **Layer:** Backend only — no frontend work (see `frontend-tasks.md` #1)
 **Priority:** High (security)
 
@@ -28,12 +28,31 @@ Both fixes stay inside the `10.0` line — upgrading to `11.x` is **not** requir
 
 ### Steps
 
-- [ ] Bump `Microsoft.AspNetCore.Identity.EntityFrameworkCore` from `10.0.8` to `10.0.16` in `backend/src/AdminFlow.Infrastructure/AdminFlow.Infrastructure.csproj`.
-- [ ] Run `dotnet restore` and confirm the transitive `Microsoft.Extensions.Identity.Core` resolves to `10.0.16`.
-- [ ] `dotnet build backend/AdminFlow.slnx` → 0 errors, and no `NU1902` / `NU1903` warnings left (`NU1900` is a transient nuget.org network error and is not a project defect).
-- [ ] `dotnet test backend/AdminFlow.slnx` → 19/19 passing.
-- [ ] Start the API and verify cookie login/logout still works (`npm run smoke` from `frontend`, with and without credentials).
-- [ ] Fill the Done log entry, then write Task #3 in both files.
+- [x] Bump `Microsoft.AspNetCore.Identity.EntityFrameworkCore` from `10.0.8` to `10.0.16` in `backend/src/AdminFlow.Infrastructure/AdminFlow.Infrastructure.csproj`.
+- [x] Run `dotnet restore` and confirm the vulnerable `Microsoft.Extensions.Identity.Core` package no longer appears in the NuGet graph (`dotnet list package --include-transitive`).
+- [x] `dotnet build backend/AdminFlow.slnx` → 0 errors, and no `NU1902` / `NU1903` warnings left (`NU1900` is a transient nuget.org network error and is not a project defect).
+- [x] `dotnet test backend/AdminFlow.slnx` → 19/19 passing.
+- [x] Start the API and verify cookie login/logout still works (`npm run smoke` from `frontend`, with and without credentials).
+- [x] Fill the Done log entry, then write Task #3 in both files.
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `dotnet list package --include-transitive` | `Microsoft.AspNetCore.Identity.EntityFrameworkCore 10.0.16` |
+| `dotnet build` | Build succeeded — 0 warnings, 0 errors (no `NU1902` / `NU1903`) |
+| `dotnet test` | 19/19 passing (15 unit + 4 architecture) |
+| `npm run smoke` | 6/6 checks passing after the upgrade |
+
+### Follow-up outside the repository
+
+NuGet audit is clean, but the host still runs **ASP.NET Core Runtime 10.0.15**, whose Identity assemblies are inside the affected range (`<= 10.0.15`). An explicit `Microsoft.Extensions.Identity.Core` 10.0.16 reference does not help: .NET 10 package pruning reports `NU1510` and keeps the framework assembly. The effective fix is a machine update:
+
+```powershell
+winget upgrade --id Microsoft.DotNet.AspNetCore.10 --accept-package-agreements --accept-source-agreements
+```
+
+Verify with `dotnet --list-runtimes` → `Microsoft.AspNetCore.App 10.0.16`.
 
 ### Done when
 
@@ -45,7 +64,7 @@ Both fixes stay inside the `10.0` line — upgrading to `11.x` is **not** requir
 
 ## Task #2 — Departments management API (CRUD + permission enforcement)
 
-**Status:** Not started (starts after #1)
+**Status:** Not started (next task)
 **Layer:** Backend — paired with `frontend-tasks.md` #2
 **Priority:** Normal
 
@@ -103,4 +122,5 @@ Pagination beyond a simple list, soft delete, audit logging, department assignme
 
 | # | Task | Commits |
 | --- | --- | --- |
+| #1 | Upgrade Identity packages to 10.0.16 (NuGet side; runtime follow-up noted above) | `58c42fe` |
 | #0 | Cookie authentication, RBAC in Domain, role + first admin seeding, login page, protected dashboard, auth smoke test | `8a3c15a`, `8cc84d6`, `d8cc706`, `f6eb0c0` |

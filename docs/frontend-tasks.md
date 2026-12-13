@@ -11,13 +11,14 @@
 
 ## Task #1 — Upgrade ASP.NET Core Identity packages to 10.0.16
 
-**Status:** No frontend work
+**Status:** Done
 **Layer:** Backend only (see `backend-tasks.md` #1)
 
 ### Notes
 
-- No file in `frontend/` changes.
-- The only check from this side: after the backend upgrade, run `npm run smoke` against the running app and confirm the login → dashboard → logout flow is unchanged.
+- No file in `frontend/` changed.
+- Verified after the backend upgrade: `npm run smoke` → 6/6 checks passing (redirect, wrong credentials, login + cookie, dashboard render, logout, `/login` redirect for signed-in users).
+- Remaining host-level item lives in `backend-tasks.md` #1 (ASP.NET Core runtime 10.0.15 → 10.0.16).
 
 ---
 
@@ -79,4 +80,5 @@ Pagination UI, search/filter, bulk actions, department user assignment, drag-and
 
 | # | Task | Commits |
 | --- | --- | --- |
+| #1 | Identity package upgrade — no frontend changes, auth smoke verified | — (backend `58c42fe`) |
 | #0 | Login page, API client, `/api` rewrite proxy, session-aware dashboard, sign-out, auth smoke script | `f6eb0c0` |
