@@ -1,0 +1,65 @@
+// Smoke test for the auth flow through the Next.js app.
+// Requires: API on http://localhost:5218, Next dev/build on http://localhost:3000.
+// Optional credentials for the authenticated check: SMOKE_EMAIL / SMOKE_PASSWORD.
+const app = process.env.APP_URL ?? "http://localhost:3000";
+const email = process.env.SMOKE_EMAIL;
+const password = process.env.SMOKE_PASSWORD;
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+}
+
+const anonHome = await fetch(`${app}/`, { redirect: "manual" });
+const location = anonHome.headers.get("location") ?? "";
+check(
+  "anonymous / redirects to /login",
+  [302, 303, 307, 308].includes(anonHome.status) && location.endsWith("/login"),
+  `status=${anonHome.status} location=${location}`,
+);
+
+const badLogin = await fetch(`${app}/api/auth/login`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" }),
+});
+check("wrong credentials rejected", badLogin.status === 401, `status=${badLogin.status}`);
+
+if (email && password) {
+  const login = await fetch(`${app}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  const authCookie = (login.headers.getSetCookie?.() ?? [])
+    .find((c) => c.startsWith("adminflow.auth="));
+  check("login succeeds and sets auth cookie", login.ok && Boolean(authCookie), `status=${login.status}`);
+
+  if (authCookie) {
+    const cookie = authCookie.split(";")[0];
+    const home = await fetch(`${app}/`, { headers: { cookie }, redirect: "manual" });
+    const body = home.ok ? await home.text() : "";
+    const user = login.ok ? await login.json() : null;
+    check(
+      "authenticated / renders the signed-in user",
+      home.ok && user != null && body.includes(user.fullName),
+      `status=${home.status}`,
+    );
+
+    const logout = await fetch(`${app}/api/auth/logout`, { method: "POST", headers: { cookie } });
+    check("logout succeeds", logout.status === 204, `status=${logout.status}`);
+
+    const loginPage = await fetch(`${app}/login`, { headers: { cookie }, redirect: "manual" });
+    check(
+      "authenticated /login redirects home",
+      [302, 303, 307, 308].includes(loginPage.status) &&
+        (loginPage.headers.get("location") ?? "").endsWith("/"),
+      `status=${loginPage.status}`,
+    );
+  }
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+process.exit(failed === 0 ? 0 : 1);
