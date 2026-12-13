@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "smoke": "node scripts/smoke-auth.mjs",
-    "smoke:departments": "node scripts/smoke-departments.mjs"
+    "smoke:departments": "node scripts/smoke-departments.mjs",
+    "smoke:transactions": "node scripts/smoke-transactions.mjs"
   },
   "dependencies": {
     "next": "16.5.1",

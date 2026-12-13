@@ -1,0 +1,34 @@
+using AdminFlow.Domain.Transactions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace AdminFlow.Infrastructure.Persistence.Configurations;
+
+public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
+{
+    public void Configure(EntityTypeBuilder<Transaction> builder)
+    {
+        builder.ToTable("Transactions");
+
+        builder.HasKey(t => t.Id);
+
+        builder.Property(t => t.Subject)
+            .IsRequired()
+            .HasMaxLength(Transaction.SubjectMaxLength);
+
+        builder.Property(t => t.Body)
+            .IsRequired()
+            .HasMaxLength(Transaction.BodyMaxLength);
+
+        builder.Property(t => t.Status)
+            .IsRequired()
+            .HasMaxLength(20)
+            .HasConversion<string>();
+
+        builder.Property(t => t.CreatedByUserId)
+            .IsRequired();
+
+        builder.HasIndex(t => t.CreatedByUserId);
+        builder.HasIndex(t => t.DepartmentId);
+    }
+}

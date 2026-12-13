@@ -19,6 +19,14 @@ export default async function Home() {
             <p className="text-sm text-gray-600">Signed in as {user.fullName}</p>
           </div>
           <div className="flex items-center gap-4">
+            {user.permissions.includes("transactions.create") && (
+              <Link
+                href="/transactions/new"
+                className="text-sm text-blue-600 hover:underline"
+              >
+                New transaction
+              </Link>
+            )}
             <Link href="/departments" className="text-sm text-blue-600 hover:underline">
               Departments
             </Link>
