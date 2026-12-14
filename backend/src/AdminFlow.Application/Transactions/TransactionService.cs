@@ -116,5 +116,16 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
             transaction.Status.ToString(),
             transaction.CreatedByUserId,
             transaction.DepartmentId,
-            transaction.CreatedAtUtc);
+            AsUtc(transaction.CreatedAtUtc));
+
+    /// <summary>
+    /// EF materializes UTC <c>datetime2</c> values with <see cref="DateTimeKind.Unspecified"/>.
+    /// Normalize at the boundary so every payload carries a "Z" timestamp.
+    /// </summary>
+    private static DateTime AsUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
 }

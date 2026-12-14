@@ -110,6 +110,15 @@ if (createdBody) {
     `status=${apiList.status}, rows=${Array.isArray(apiListBody) ? apiListBody.length : "-"}`,
   );
 
+  const listed = Array.isArray(apiListBody)
+    ? apiListBody.find((item) => item.id === createdBody.id)
+    : null;
+  check(
+    "list timestamps are serialized as UTC",
+    typeof listed?.createdAtUtc === "string" && listed.createdAtUtc.endsWith("Z"),
+    `createdAtUtc=${listed?.createdAtUtc ?? "-"}`,
+  );
+
   const apiDetail = await fetch(`${app}/api/transactions/${createdBody.id}`, {
     headers: { cookie },
   });
@@ -118,6 +127,12 @@ if (createdBody) {
     "API detail returns the transaction",
     apiDetail.status === 200 && apiDetailBody?.subject === subject,
     `status=${apiDetail.status}`,
+  );
+  check(
+    "detail timestamps are serialized as UTC",
+    typeof apiDetailBody?.createdAtUtc === "string" &&
+      apiDetailBody.createdAtUtc.endsWith("Z"),
+    `createdAtUtc=${apiDetailBody?.createdAtUtc ?? "-"}`,
   );
 
   const listPage = await fetch(`${app}/transactions`, {

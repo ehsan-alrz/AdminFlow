@@ -1,0 +1,125 @@
+using AdminFlow.Application.Transactions;
+using AdminFlow.Domain.Common;
+using AdminFlow.Domain.Transactions;
+using AdminFlow.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AdminFlow.UnitTests.Infrastructure;
+
+/// <summary>
+/// Exercises the real <see cref="TransactionRepository"/> query over a DbContext so that
+/// predicate, ordering, or limit regressions cannot hide behind the unit-test fake.
+/// </summary>
+public sealed class TransactionRepositoryTests : IAsyncLifetime
+{
+    private readonly Guid _departmentId = Guid.NewGuid();
+    private readonly Guid _otherDepartmentId = Guid.NewGuid();
+    private AppDbContext _context = null!;
+    private TransactionRepository _repository = null!;
+
+    public Task InitializeAsync()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"transactions-{Guid.NewGuid()}")
+            .Options;
+
+        _context = new AppDbContext(options);
+        _repository = new TransactionRepository(_context);
+
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync() => await _context.DisposeAsync();
+
+    [Fact]
+    public async Task GetAsync_WithOwnFilter_ReturnsOnlyTheCallersTransactions()
+    {
+        var callerId = Guid.NewGuid();
+        await AddAsync(
+            New("Mine", callerId, _departmentId, Moment(1)),
+            New("Same department, other user", Guid.NewGuid(), _departmentId, Moment(2)),
+            New("Other department, other user", Guid.NewGuid(), _otherDepartmentId, Moment(3)));
+
+        var rows = await _repository.GetAsync(new TransactionFilter(callerId, null));
+
+        Assert.Equal(new[] { "Mine" }, rows.Select(row => row.Subject));
+    }
+
+    [Fact]
+    public async Task GetAsync_WithDepartmentFilter_ReturnsOnlyThatDepartment()
+    {
+        await AddAsync(
+            New("Other department", Guid.NewGuid(), _otherDepartmentId, Moment(1)),
+            New("No department", Guid.NewGuid(), null, Moment(2)),
+            New("In department", Guid.NewGuid(), _departmentId, Moment(3)));
+
+        var rows = await _repository.GetAsync(new TransactionFilter(null, _departmentId));
+
+        Assert.Equal(new[] { "In department" }, rows.Select(row => row.Subject));
+    }
+
+    [Fact]
+    public async Task GetAsync_WithoutFilter_ReturnsEverythingNewestFirst()
+    {
+        await AddAsync(
+            New("Oldest", Guid.NewGuid(), _departmentId, Moment(1)),
+            New("Newest", Guid.NewGuid(), null, Moment(3)),
+            New("Middle", Guid.NewGuid(), _otherDepartmentId, Moment(2)));
+
+        var rows = await _repository.GetAsync(new TransactionFilter(null, null));
+
+        Assert.Equal(new[] { "Newest", "Middle", "Oldest" }, rows.Select(row => row.Subject));
+    }
+
+    [Fact]
+    public async Task GetAsync_CapsTheListAtFifty()
+    {
+        var transactions = Enumerable.Range(0, 55)
+            .Select(index => New($"Row {index:00}", Guid.NewGuid(), _departmentId, Moment(index)))
+            .ToArray();
+        await AddAsync(transactions);
+
+        var rows = await _repository.GetAsync(new TransactionFilter(null, null));
+
+        Assert.Equal(50, rows.Count);
+        Assert.Equal("Row 54", rows[0].Subject);
+        Assert.DoesNotContain(
+            rows,
+            row => row.Subject is "Row 00" or "Row 01" or "Row 02" or "Row 03" or "Row 04");
+    }
+
+    [Fact]
+    public async Task FindAsync_ReturnsTheTransactionOrNull()
+    {
+        var transaction = New("Find me", Guid.NewGuid(), null, Moment(1));
+        await AddAsync(transaction);
+
+        Assert.NotNull(await _repository.FindAsync(transaction.Id));
+        Assert.Null(await _repository.FindAsync(Guid.NewGuid()));
+    }
+
+    private async Task AddAsync(params Transaction[] transactions)
+    {
+        _context.Transactions.AddRange(transactions);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+    }
+
+    private static Transaction New(
+        string subject, Guid createdByUserId, Guid? departmentId, DateTime createdAtUtc)
+    {
+        var transaction =
+            Transaction.Create(subject, "Body", createdByUserId, departmentId);
+
+        // Timestamps are generated at creation; pin them so ordering is deterministic.
+        typeof(Entity)
+            .GetProperty(nameof(Entity.CreatedAtUtc))!
+            .GetSetMethod(nonPublic: true)!
+            .Invoke(transaction, [createdAtUtc]);
+
+        return transaction;
+    }
+
+    private static DateTime Moment(int minuteOffset) =>
+        new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc).AddMinutes(minuteOffset);
+}

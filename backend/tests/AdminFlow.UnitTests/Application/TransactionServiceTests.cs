@@ -1,5 +1,7 @@
+using System.Text.Json;
 using AdminFlow.Application.Transactions;
 using AdminFlow.Domain.Authorization;
+using AdminFlow.Domain.Common;
 using AdminFlow.Domain.Transactions;
 
 namespace AdminFlow.UnitTests.Application;
@@ -261,6 +263,31 @@ public class TransactionServiceTests
 
         Assert.Equal(TransactionError.Forbidden, result.Error);
     }
+
+    [Fact]
+    public async Task GetVisible_WhenTheStoredTimestampHasNoKind_ReturnsItAsUtc()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Timestamp", "Body", requester.UserId, null);
+
+        // EF materializes the UTC datetime2 column with DateTimeKind.Unspecified.
+        StampCreatedAt(
+            transaction, DateTime.SpecifyKind(transaction.CreatedAtUtc, DateTimeKind.Unspecified));
+        _repository.Seed(transaction);
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        var created = Assert.Single(result.Value!).CreatedAtUtc;
+        Assert.Equal(DateTimeKind.Utc, created.Kind);
+        Assert.EndsWith("Z\"", JsonSerializer.Serialize(created));
+    }
+
+    private static void StampCreatedAt(Transaction transaction, DateTime value) =>
+        typeof(Entity)
+            .GetProperty(nameof(Entity.CreatedAtUtc))!
+            .GetSetMethod(nonPublic: true)!
+            .Invoke(transaction, [value]);
 
     private static TransactionRequester Request(string role, Guid? departmentId) =>
         new(Guid.NewGuid(), departmentId, [role]);
