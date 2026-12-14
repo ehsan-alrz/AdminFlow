@@ -3,6 +3,7 @@ using AdminFlow.Domain.Common;
 using AdminFlow.Domain.Transactions;
 using AdminFlow.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace AdminFlow.UnitTests.Infrastructure;
 
@@ -14,16 +15,17 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
 {
     private readonly Guid _departmentId = Guid.NewGuid();
     private readonly Guid _otherDepartmentId = Guid.NewGuid();
+    private readonly DbContextOptions<AppDbContext> _options = new DbContextOptionsBuilder<AppDbContext>()
+        .UseInMemoryDatabase($"transactions-{Guid.NewGuid()}")
+        .Options;
     private AppDbContext _context = null!;
     private TransactionRepository _repository = null!;
 
+    private DbContextOptions<AppDbContext> Options => _options;
+
     public Task InitializeAsync()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase($"transactions-{Guid.NewGuid()}")
-            .Options;
-
-        _context = new AppDbContext(options);
+        _context = new AppDbContext(_options);
         _repository = new TransactionRepository(_context);
 
         return Task.CompletedTask;
@@ -118,6 +120,62 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
         Assert.NotNull(reloaded);
         Assert.Equal(TransactionStatus.Approved, reloaded!.Status);
         Assert.NotNull(reloaded.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public void Model_ConfiguresRowVersionAsAConcurrencyToken()
+    {
+        var property = _context.Model
+            .FindEntityType(typeof(Transaction))!
+            .FindProperty(nameof(Transaction.RowVersion))!;
+
+        Assert.True(property.IsConcurrencyToken);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, property.ValueGenerated);
+    }
+
+    [Fact]
+    public void Update_MarksOnlyStatusAndUpdatedAtAsModified()
+    {
+        var transaction = New("Review me", Guid.NewGuid(), null, Moment(1));
+
+        transaction.Approve();
+        _repository.Update(transaction);
+
+        var entry = _context.Entry(transaction);
+        var modified = entry.Properties
+            .Where(property => property.IsModified)
+            .Select(property => property.Metadata.Name)
+            .OrderBy(name => name)
+            .ToArray();
+
+        Assert.Equal(new[] { "Status", "UpdatedAtUtc" }, modified);
+    }
+
+    [Fact]
+    public async Task SaveChangesAsync_WhenRowVersionMovedOn_ThrowsConcurrencyConflict()
+    {
+        var transaction = New("Race me", Guid.NewGuid(), null, Moment(1));
+        _context.Transactions.Add(transaction);
+        _context.Entry(transaction).Property(t => t.RowVersion).CurrentValue = [1];
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var stale = await _repository.FindAsync(transaction.Id);
+        Assert.NotNull(stale);
+
+        using var competingContext = new AppDbContext(Options);
+        var competing = await competingContext.Transactions.SingleAsync(t => t.Id == transaction.Id);
+        var competingEntry = competingContext.Entry(competing);
+        competingEntry.Property(t => t.RowVersion).OriginalValue = [1];
+        competingEntry.Property(t => t.RowVersion).CurrentValue = [2];
+        competingEntry.Property(t => t.RowVersion).IsModified = true;
+        await competingContext.SaveChangesAsync();
+
+        stale!.Approve();
+        _repository.Update(stale);
+
+        await Assert.ThrowsAsync<ConcurrencyConflictException>(
+            () => _repository.SaveChangesAsync());
     }
 
     private async Task AddAsync(params Transaction[] transactions)

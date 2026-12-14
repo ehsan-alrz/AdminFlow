@@ -277,6 +277,34 @@ if (createdBody) {
     );
   }
 
+  const raceSubject = `SMK race ${Math.floor(Math.random() * 90000) + 10000}`;
+  const raceCreated = await fetch(`${app}/api/transactions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: JSON.stringify({ subject: raceSubject, body: "Smoke concurrency." }),
+  });
+  const raceCreatedBody = raceCreated.ok ? await raceCreated.json() : null;
+  check(
+    "third transaction is ready for the concurrency check",
+    raceCreated.status === 201 && Boolean(raceCreatedBody?.id),
+    `status=${raceCreated.status}`,
+  );
+
+  if (raceCreatedBody) {
+    const review = () =>
+      fetch(`${app}/api/transactions/${raceCreatedBody.id}/approve`, {
+        method: "POST",
+        headers: { cookie },
+      });
+    const [firstReview, secondReview] = await Promise.all([review(), review()]);
+    const raceStatuses = [firstReview.status, secondReview.status].sort();
+    check(
+      "concurrent approvals produce exactly one winner",
+      raceStatuses[0] === 200 && raceStatuses[1] === 409,
+      `statuses=${raceStatuses.join(",")}`,
+    );
+  }
+
   const missingApprove = await fetch(
     `${app}/api/transactions/${crypto.randomUUID()}/approve`,
     { method: "POST", headers: { cookie } },

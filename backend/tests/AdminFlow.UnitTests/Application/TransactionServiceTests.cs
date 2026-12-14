@@ -132,6 +132,21 @@ public class TransactionServiceTests
     }
 
     [Fact]
+    public async Task SetStatus_WhenConcurrentWriteWins_ReturnsConflict()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+        _repository.FailNextSaveWithConcurrencyConflict = true;
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.Equal(TransactionError.Conflict, result.Error);
+        Assert.Equal(1, _repository.UpdateCount);
+        Assert.Equal(1, _repository.SaveCount);
+    }
+
+    [Fact]
     public async Task SetStatus_WhenAlreadyReviewed_ReturnsConflictWithoutSaving()
     {
         var requester = Request(Roles.SystemAdmin, departmentId: null);
@@ -427,6 +442,7 @@ public class TransactionServiceTests
         public int SaveCount { get; private set; }
         public int UpdateCount { get; private set; }
         public int GetCallCount { get; private set; }
+        public bool FailNextSaveWithConcurrencyConflict { get; set; }
         public TransactionFilter? LastFilter { get; private set; }
 
         public void Seed(Transaction transaction) => _items.Add(transaction);
@@ -438,6 +454,12 @@ public class TransactionServiceTests
         public Task SaveChangesAsync(CancellationToken ct = default)
         {
             SaveCount++;
+            if (FailNextSaveWithConcurrencyConflict)
+            {
+                FailNextSaveWithConcurrencyConflict = false;
+                throw new ConcurrencyConflictException();
+            }
+
             return Task.CompletedTask;
         }
 

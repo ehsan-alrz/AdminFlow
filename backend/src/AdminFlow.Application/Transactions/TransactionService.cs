@@ -81,7 +81,15 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         }
 
         repository.Update(transaction);
-        await repository.SaveChangesAsync(ct);
+
+        try
+        {
+            await repository.SaveChangesAsync(ct);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return TransactionResult<TransactionDto>.Fail(TransactionError.Conflict, ex.Message);
+        }
 
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }

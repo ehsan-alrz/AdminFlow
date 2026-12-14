@@ -10,7 +10,20 @@ public sealed class TransactionRepository(AppDbContext context) : ITransactionRe
 
     public void Add(Transaction transaction) => context.Transactions.Add(transaction);
 
-    public void Update(Transaction transaction) => context.Transactions.Update(transaction);
+    public void Update(Transaction transaction)
+    {
+        var entry = context.Entry(transaction);
+
+        if (entry.State == EntityState.Detached)
+        {
+            entry.State = EntityState.Unchanged;
+        }
+
+        // Only the review outcome is allowed to change; everything else in the row
+        // (and the rowversion check) stays as loaded.
+        entry.Property(t => t.Status).IsModified = true;
+        entry.Property(t => t.UpdatedAtUtc).IsModified = true;
+    }
 
     public async Task<IReadOnlyList<Transaction>> GetAsync(
         TransactionFilter filter, CancellationToken ct = default)
@@ -47,5 +60,15 @@ public sealed class TransactionRepository(AppDbContext context) : ITransactionRe
             .AsNoTracking()
             .SingleOrDefaultAsync(transaction => transaction.Id == id, ct);
 
-    public Task SaveChangesAsync(CancellationToken ct = default) => context.SaveChangesAsync(ct);
+    public async Task SaveChangesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await context.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ConcurrencyConflictException();
+        }
+    }
 }

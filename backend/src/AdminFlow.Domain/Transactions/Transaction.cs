@@ -13,6 +13,9 @@ public class Transaction : Entity
     public Guid CreatedByUserId { get; private set; }
     public Guid? DepartmentId { get; private set; }
 
+    /// <summary>Database rowversion, used as the optimistic concurrency token.</summary>
+    public byte[] RowVersion { get; private set; } = [];
+
     private Transaction() { }
 
     public static Transaction Create(
