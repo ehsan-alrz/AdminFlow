@@ -42,6 +42,50 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }
 
+    public async Task<TransactionResult<TransactionDto>> SetStatusAsync(
+        Guid id,
+        bool approve,
+        TransactionRequester requester,
+        CancellationToken ct = default)
+    {
+        var scope = RolePolicy.GetEffectiveScope(requester.Roles, Permissions.TransactionsApprove);
+
+        if (scope is null)
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.Forbidden, "You are not allowed to review transactions.");
+        }
+
+        var transaction = await repository.FindAsync(id, ct);
+
+        if (transaction is null || !IsVisible(transaction, requester, scope.Value))
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.NotFound, "Transaction not found.");
+        }
+
+        try
+        {
+            if (approve)
+            {
+                transaction.Approve();
+            }
+            else
+            {
+                transaction.Reject();
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            return TransactionResult<TransactionDto>.Fail(TransactionError.Conflict, ex.Message);
+        }
+
+        repository.Update(transaction);
+        await repository.SaveChangesAsync(ct);
+
+        return TransactionResult<TransactionDto>.Ok(Map(transaction));
+    }
+
     public async Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetVisibleAsync(
         TransactionRequester requester,
         CancellationToken ct = default)

@@ -44,6 +44,16 @@ check(
   `status=${anonymousCreate.status}`,
 );
 
+const anonymousApprove = await fetch(
+  `${app}/api/transactions/${crypto.randomUUID()}/approve`,
+  { method: "POST" },
+);
+check(
+  "anonymous approve is rejected with 401",
+  anonymousApprove.status === 401,
+  `status=${anonymousApprove.status}`,
+);
+
 if (!email || !password) {
   console.log("\nSMOKE_EMAIL / SMOKE_PASSWORD not set: write checks skipped");
   process.exit(results.every((r) => r.ok) ? 0 : 1);
@@ -182,6 +192,99 @@ if (createdBody) {
       detailHtml.includes('data-testid="transaction-subject"') &&
       detailHtml.includes(subject),
     `status=${detailPage.status}`,
+  );
+  check(
+    "detail page offers review actions to an approver",
+    detailPage.ok &&
+      detailHtml.includes('data-testid="approve-button"') &&
+      detailHtml.includes('data-testid="reject-button"'),
+    `status=${detailPage.status}`,
+  );
+
+  const approve = await fetch(`${app}/api/transactions/${createdBody.id}/approve`, {
+    method: "POST",
+    headers: { cookie },
+  });
+  const approvedBody = approve.ok ? await approve.json() : null;
+  check(
+    "approve returns the approved transaction",
+    approve.status === 200 && approvedBody?.status === "Approved",
+    `status=${approve.status}, body=${approvedBody?.status ?? "-"}`,
+  );
+
+  const approvedPage = await fetch(`${app}/transactions/${createdBody.id}`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  const approvedHtml = approvedPage.ok ? await approvedPage.text() : "";
+  check(
+    "detail page shows the approved status",
+    approvedPage.ok &&
+      /data-testid="transaction-status"[^>]*>Approved</.test(approvedHtml),
+    `status=${approvedPage.status}`,
+  );
+  check(
+    "review actions disappear after approval",
+    approvedPage.ok && !approvedHtml.includes('data-testid="approve-button"'),
+    `status=${approvedPage.status}`,
+  );
+
+  const reapprove = await fetch(`${app}/api/transactions/${createdBody.id}/approve`, {
+    method: "POST",
+    headers: { cookie },
+  });
+  check(
+    "approving an already approved transaction is a conflict",
+    reapprove.status === 409,
+    `status=${reapprove.status}`,
+  );
+
+  const rejectSubject = `SMK reject ${Math.floor(Math.random() * 90000) + 10000}`;
+  const rejectCreated = await fetch(`${app}/api/transactions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: JSON.stringify({ subject: rejectSubject, body: "Smoke rejection." }),
+  });
+  const rejectCreatedBody = rejectCreated.ok ? await rejectCreated.json() : null;
+  check(
+    "second transaction is ready for rejection",
+    rejectCreated.status === 201 && Boolean(rejectCreatedBody?.id),
+    `status=${rejectCreated.status}`,
+  );
+
+  if (rejectCreatedBody) {
+    const reject = await fetch(`${app}/api/transactions/${rejectCreatedBody.id}/reject`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    const rejectedBody = reject.ok ? await reject.json() : null;
+    check(
+      "reject returns the rejected transaction",
+      reject.status === 200 && rejectedBody?.status === "Rejected",
+      `status=${reject.status}, body=${rejectedBody?.status ?? "-"}`,
+    );
+
+    const rejectedPage = await fetch(`${app}/transactions/${rejectCreatedBody.id}`, {
+      headers: { cookie },
+      redirect: "manual",
+    });
+    const rejectedHtml = rejectedPage.ok ? await rejectedPage.text() : "";
+    check(
+      "detail page shows the rejected status",
+      rejectedPage.ok &&
+        /data-testid="transaction-status"[^>]*>Rejected</.test(rejectedHtml),
+      `status=${rejectedPage.status}`,
+    );
+  }
+
+  const missingApprove = await fetch(
+    `${app}/api/transactions/${crypto.randomUUID()}/approve`,
+    { method: "POST", headers: { cookie } },
+  );
+  check(
+    "unknown transaction cannot be approved",
+    missingApprove.status === 404,
+    `status=${missingApprove.status}`,
   );
 
   const missingPage = await fetch(`${app}/transactions/${crypto.randomUUID()}`, {

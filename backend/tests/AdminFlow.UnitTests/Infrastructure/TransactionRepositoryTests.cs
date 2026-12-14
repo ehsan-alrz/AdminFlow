@@ -102,6 +102,24 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
         Assert.Null(await _repository.FindAsync(Guid.NewGuid()));
     }
 
+    [Fact]
+    public async Task Update_PersistsTheReviewedStatus()
+    {
+        var transaction = New("Review me", Guid.NewGuid(), null, Moment(1));
+        await AddAsync(transaction);
+
+        transaction.Approve();
+        _repository.Update(transaction);
+        await _repository.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var reloaded = await _repository.FindAsync(transaction.Id);
+
+        Assert.NotNull(reloaded);
+        Assert.Equal(TransactionStatus.Approved, reloaded!.Status);
+        Assert.NotNull(reloaded.UpdatedAtUtc);
+    }
+
     private async Task AddAsync(params Transaction[] transactions)
     {
         _context.Transactions.AddRange(transactions);

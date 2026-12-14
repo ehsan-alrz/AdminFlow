@@ -6,6 +6,8 @@ public interface ITransactionRepository
 {
     void Add(Transaction transaction);
 
+    void Update(Transaction transaction);
+
     Task<IReadOnlyList<Transaction>> GetAsync(
         TransactionFilter filter, CancellationToken ct = default);
 

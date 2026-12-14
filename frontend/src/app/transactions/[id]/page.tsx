@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { listDepartments } from "@/lib/departments";
 import { getTransaction } from "@/lib/server-transactions";
 import { formatTransactionDate, transactionStatusClass } from "@/lib/transaction-display";
+import { TransactionActions } from "@/components/transaction-actions";
 
 export default async function TransactionDetailPage({
   params,
@@ -32,6 +33,10 @@ export default async function TransactionDetailPage({
       ? `${user.fullName} (you)`
       : `User ${transaction.createdByUserId.slice(0, 8)}…`;
 
+  const canReview =
+    user.permissions.includes("transactions.approve") &&
+    transaction.status === "Submitted";
+
   return (
     <main className="min-h-screen bg-gray-50 p-6">
       <div className="mx-auto max-w-3xl space-y-6">
@@ -47,6 +52,7 @@ export default async function TransactionDetailPage({
               {transaction.subject}
             </h1>
             <span
+              data-testid="transaction-status"
               className={`rounded-full px-2.5 py-1 text-xs ${transactionStatusClass(
                 transaction.status,
               )}`}
@@ -85,6 +91,8 @@ export default async function TransactionDetailPage({
             <p className="mt-2 whitespace-pre-wrap text-gray-900">{transaction.body}</p>
           </div>
         </section>
+
+        {canReview && <TransactionActions transactionId={transaction.id} />}
       </div>
     </main>
   );

@@ -44,4 +44,20 @@ public class Transaction : Entity
             DepartmentId = departmentId
         };
     }
+
+    /// <summary>Moves a submitted transaction to <see cref="TransactionStatus.Approved"/>.</summary>
+    public void Approve() => TransitionTo(TransactionStatus.Approved);
+
+    /// <summary>Moves a submitted transaction to <see cref="TransactionStatus.Rejected"/>.</summary>
+    public void Reject() => TransitionTo(TransactionStatus.Rejected);
+
+    private void TransitionTo(TransactionStatus target)
+    {
+        if (Status != TransactionStatus.Submitted)
+            throw new InvalidOperationException(
+                $"Only submitted transactions can be reviewed; this one is already {Status}.");
+
+        Status = target;
+        Touch();
+    }
 }

@@ -76,6 +76,36 @@ public class TransactionsController(
         };
     }
 
+    [HttpPost("{id:guid}/approve")]
+    [RequirePermission(Permissions.TransactionsApprove)]
+    public Task<IActionResult> Approve(Guid id, CancellationToken ct) =>
+        SetStatusAsync(id, approve: true, ct);
+
+    [HttpPost("{id:guid}/reject")]
+    [RequirePermission(Permissions.TransactionsApprove)]
+    public Task<IActionResult> Reject(Guid id, CancellationToken ct) =>
+        SetStatusAsync(id, approve: false, ct);
+
+    private async Task<IActionResult> SetStatusAsync(Guid id, bool approve, CancellationToken ct)
+    {
+        var requester = await ResolveRequesterAsync(ct);
+        if (requester is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await transactionService.SetStatusAsync(id, approve, requester, ct);
+
+        return result.Error switch
+        {
+            TransactionError.None => Ok(result.Value),
+            TransactionError.NotFound => NotFound(new { message = FirstMessage(result.Messages) }),
+            TransactionError.Conflict => Conflict(new { message = FirstMessage(result.Messages) }),
+            TransactionError.Forbidden => ForbiddenResponse(result.Messages),
+            _ => BadRequest(new { message = FirstMessage(result.Messages) })
+        };
+    }
+
     private async Task<TransactionRequester?> ResolveRequesterAsync(CancellationToken ct)
     {
         var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);

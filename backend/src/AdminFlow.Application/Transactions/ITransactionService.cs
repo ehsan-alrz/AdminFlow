@@ -15,4 +15,10 @@ public interface ITransactionService
         Guid id,
         TransactionRequester requester,
         CancellationToken ct = default);
+
+    Task<TransactionResult<TransactionDto>> SetStatusAsync(
+        Guid id,
+        bool approve,
+        TransactionRequester requester,
+        CancellationToken ct = default);
 }

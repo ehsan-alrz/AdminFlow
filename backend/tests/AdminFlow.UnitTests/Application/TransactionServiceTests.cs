@@ -102,6 +102,102 @@ public class TransactionServiceTests
     }
 
     [Fact]
+    public async Task SetStatus_ApproveSubmitted_ReturnsApprovedAndSaves()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Approved", result.Value!.Status);
+        Assert.Equal(TransactionStatus.Approved, _repository.Items.Single().Status);
+        Assert.Equal(1, _repository.UpdateCount);
+        Assert.Equal(1, _repository.SaveCount);
+    }
+
+    [Fact]
+    public async Task SetStatus_RejectSubmitted_ReturnsRejected()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: false, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Rejected", result.Value!.Status);
+        Assert.Equal(TransactionStatus.Rejected, _repository.Items.Single().Status);
+    }
+
+    [Fact]
+    public async Task SetStatus_WhenAlreadyReviewed_ReturnsConflictWithoutSaving()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        transaction.Approve();
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.Equal(TransactionError.Conflict, result.Error);
+        Assert.Equal(TransactionStatus.Approved, transaction.Status);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.SaveCount);
+    }
+
+    [Fact]
+    public async Task SetStatus_WhenOutOfScope_ReturnsNotFoundWithoutSaving()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create("Other team", "Body", Guid.NewGuid(), Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.SaveCount);
+    }
+
+    [Fact]
+    public async Task SetStatus_WithoutApprovePermission_ReturnsForbidden()
+    {
+        var requester = Request(Roles.Employee, Guid.NewGuid());
+        var transaction = Transaction.Create("Mine", "Body", requester.UserId, requester.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.Equal(TransactionError.Forbidden, result.Error);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.SaveCount);
+    }
+
+    [Fact]
+    public async Task SetStatus_WhenMissing_ReturnsNotFound()
+    {
+        var result = await _service.SetStatusAsync(
+            Guid.NewGuid(), approve: true, Request(Roles.SystemAdmin, departmentId: null));
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public async Task SetStatus_AsManager_CanReviewOwnTransactionFromAnotherDepartment()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create("Old request", "Body", requester.UserId, Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: false, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Rejected", result.Value!.Status);
+    }
+
+    [Fact]
     public async Task GetVisible_AsEmployee_ReturnsOnlyOwnTransactions()
     {
         var requester = Request(Roles.Employee, Guid.NewGuid());
@@ -329,12 +425,15 @@ public class TransactionServiceTests
 
         public IReadOnlyList<Transaction> Items => _items;
         public int SaveCount { get; private set; }
+        public int UpdateCount { get; private set; }
         public int GetCallCount { get; private set; }
         public TransactionFilter? LastFilter { get; private set; }
 
         public void Seed(Transaction transaction) => _items.Add(transaction);
 
         public void Add(Transaction transaction) => _items.Add(transaction);
+
+        public void Update(Transaction transaction) => UpdateCount++;
 
         public Task SaveChangesAsync(CancellationToken ct = default)
         {

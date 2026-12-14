@@ -10,6 +10,8 @@ public sealed class TransactionRepository(AppDbContext context) : ITransactionRe
 
     public void Add(Transaction transaction) => context.Transactions.Add(transaction);
 
+    public void Update(Transaction transaction) => context.Transactions.Update(transaction);
+
     public async Task<IReadOnlyList<Transaction>> GetAsync(
         TransactionFilter filter, CancellationToken ct = default)
     {

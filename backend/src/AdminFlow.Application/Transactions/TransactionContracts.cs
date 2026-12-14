@@ -43,7 +43,8 @@ public enum TransactionError
     None,
     NotFound,
     Validation,
-    Forbidden
+    Forbidden,
+    Conflict
 }
 
 public sealed record TransactionResult<T>(T? Value, TransactionError Error, IReadOnlyList<string> Messages)

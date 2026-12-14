@@ -43,3 +43,25 @@ export async function createTransaction(input: CreateTransactionInput): Promise<
 
   return (await response.json()) as Transaction;
 }
+
+export type ReviewAction = "approve" | "reject";
+
+export async function reviewTransaction(
+  id: string,
+  action: ReviewAction,
+): Promise<Transaction> {
+  const response = await fetch(
+    `/api/transactions/${encodeURIComponent(id)}/${action}`,
+    { method: "POST" },
+  );
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new TransactionApiError(
+      payload.message ?? `Request failed (${response.status}).`,
+      response.status,
+    );
+  }
+
+  return (await response.json()) as Transaction;
+}

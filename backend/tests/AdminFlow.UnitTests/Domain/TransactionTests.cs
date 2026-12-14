@@ -63,4 +63,46 @@ public class TransactionTests
         Assert.Throws<ArgumentException>(
             () => Transaction.Create("Subject", "Body", Guid.Empty, null));
     }
+
+    [Fact]
+    public void Approve_FromSubmitted_SetsStatusAndUpdatedAt()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+
+        transaction.Approve();
+
+        Assert.Equal(TransactionStatus.Approved, transaction.Status);
+        Assert.NotNull(transaction.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public void Reject_FromSubmitted_SetsStatusAndUpdatedAt()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+
+        transaction.Reject();
+
+        Assert.Equal(TransactionStatus.Rejected, transaction.Status);
+        Assert.NotNull(transaction.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public void Approve_WhenAlreadyApproved_ThrowsAndKeepsStatus()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+        transaction.Approve();
+
+        Assert.Throws<InvalidOperationException>(transaction.Approve);
+        Assert.Equal(TransactionStatus.Approved, transaction.Status);
+    }
+
+    [Fact]
+    public void Reject_AfterApproval_ThrowsAndKeepsStatus()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+        transaction.Approve();
+
+        Assert.Throws<InvalidOperationException>(transaction.Reject);
+        Assert.Equal(TransactionStatus.Approved, transaction.Status);
+    }
 }
