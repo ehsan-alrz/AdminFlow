@@ -12,6 +12,11 @@ public record TransactionDto(
 public record CreateTransactionRequest(string Subject, string Body);
 
 /// <summary>
+/// Visibility filter for transaction queries. Both values null means "no filter" (scope All).
+/// </summary>
+public record TransactionFilter(Guid? CreatedByUserId, Guid? DepartmentId);
+
+/// <summary>
 /// The authenticated caller, resolved from the session by the API layer.
 /// Scope and department are never taken from the request body.
 /// </summary>
@@ -23,6 +28,7 @@ public record TransactionRequester(
 public enum TransactionError
 {
     None,
+    NotFound,
     Validation,
     Forbidden
 }

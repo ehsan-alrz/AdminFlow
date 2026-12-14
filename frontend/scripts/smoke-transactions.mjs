@@ -10,6 +10,14 @@ function check(name, ok, detail) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
 }
 
+const anonList = await fetch(`${app}/transactions`, { redirect: "manual" });
+check(
+  "anonymous /transactions redirects to /login",
+  [302, 303, 307, 308].includes(anonList.status) &&
+    (anonList.headers.get("location") ?? "").endsWith("/login"),
+  `status=${anonList.status}`,
+);
+
 const anon = await fetch(`${app}/transactions/new`, { redirect: "manual" });
 check(
   "anonymous /transactions/new redirects to /login",
@@ -89,6 +97,63 @@ check(
   "Location header points at the new transaction",
   created.headers.get("location") === `/api/transactions/${createdBody?.id}`,
   `location=${created.headers.get("location") ?? "-"}`,
+);
+
+if (createdBody) {
+  const apiList = await fetch(`${app}/api/transactions`, { headers: { cookie } });
+  const apiListBody = apiList.ok ? await apiList.json() : [];
+  check(
+    "API list contains the new transaction",
+    apiList.status === 200 &&
+      Array.isArray(apiListBody) &&
+      apiListBody.some((item) => item.id === createdBody.id),
+    `status=${apiList.status}, rows=${Array.isArray(apiListBody) ? apiListBody.length : "-"}`,
+  );
+
+  const apiDetail = await fetch(`${app}/api/transactions/${createdBody.id}`, {
+    headers: { cookie },
+  });
+  const apiDetailBody = apiDetail.ok ? await apiDetail.json() : null;
+  check(
+    "API detail returns the transaction",
+    apiDetail.status === 200 && apiDetailBody?.subject === subject,
+    `status=${apiDetail.status}`,
+  );
+
+  const listPage = await fetch(`${app}/transactions`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  const listHtml = listPage.ok ? await listPage.text() : "";
+  check(
+    "signed-in /transactions lists the transaction",
+    listPage.ok && listHtml.includes(subject),
+    `status=${listPage.status}`,
+  );
+
+  const detailPage = await fetch(`${app}/transactions/${createdBody.id}`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  const detailHtml = detailPage.ok ? await detailPage.text() : "";
+  check(
+    "detail page shows the transaction",
+    detailPage.ok && detailHtml.includes(subject),
+    `status=${detailPage.status}`,
+  );
+
+  const missingPage = await fetch(`${app}/transactions/${crypto.randomUUID()}`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  check("unknown transaction id shows the 404 page", missingPage.status === 404, `status=${missingPage.status}`);
+}
+
+const anonymousList = await fetch(`${app}/api/transactions`);
+check(
+  "anonymous API list is rejected with 401",
+  anonymousList.status === 401,
+  `status=${anonymousList.status}`,
 );
 
 const invalid = await fetch(`${app}/api/transactions`, {

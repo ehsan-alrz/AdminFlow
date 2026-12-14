@@ -42,6 +42,72 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }
 
+    public async Task<TransactionResult<IReadOnlyList<TransactionDto>>> GetVisibleAsync(
+        TransactionRequester requester,
+        CancellationToken ct = default)
+    {
+        var scope = RolePolicy.GetEffectiveScope(requester.Roles, Permissions.TransactionsRead);
+
+        if (scope is null)
+        {
+            return TransactionResult<IReadOnlyList<TransactionDto>>.Fail(
+                TransactionError.Forbidden, "You are not allowed to read transactions.");
+        }
+
+        if (scope is AccessScope.Department && requester.DepartmentId is null)
+        {
+            return TransactionResult<IReadOnlyList<TransactionDto>>.Ok([]);
+        }
+
+        var filter = scope switch
+        {
+            AccessScope.Own => new TransactionFilter(requester.UserId, null),
+            AccessScope.Department => new TransactionFilter(null, requester.DepartmentId),
+            _ => new TransactionFilter(null, null)
+        };
+
+        var transactions = await repository.GetAsync(filter, ct);
+
+        return TransactionResult<IReadOnlyList<TransactionDto>>.Ok(
+            transactions.Select(Map).ToList());
+    }
+
+    public async Task<TransactionResult<TransactionDto>> GetByIdAsync(
+        Guid id,
+        TransactionRequester requester,
+        CancellationToken ct = default)
+    {
+        var scope = RolePolicy.GetEffectiveScope(requester.Roles, Permissions.TransactionsRead);
+
+        if (scope is null)
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.Forbidden, "You are not allowed to read transactions.");
+        }
+
+        var transaction = await repository.FindAsync(id, ct);
+
+        if (transaction is null || !IsVisible(transaction, requester, scope.Value))
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.NotFound, "Transaction not found.");
+        }
+
+        return TransactionResult<TransactionDto>.Ok(Map(transaction));
+    }
+
+    private static bool IsVisible(
+        Transaction transaction, TransactionRequester requester, AccessScope scope) =>
+        scope switch
+        {
+            AccessScope.All => true,
+            AccessScope.Department =>
+                requester.DepartmentId is { } departmentId &&
+                transaction.DepartmentId == departmentId,
+            AccessScope.Own => transaction.CreatedByUserId == requester.UserId,
+            _ => false
+        };
+
     private static TransactionDto Map(Transaction transaction) =>
         new(
             transaction.Id,

@@ -6,5 +6,10 @@ public interface ITransactionRepository
 {
     void Add(Transaction transaction);
 
+    Task<IReadOnlyList<Transaction>> GetAsync(
+        TransactionFilter filter, CancellationToken ct = default);
+
+    Task<Transaction?> FindAsync(Guid id, CancellationToken ct = default);
+
     Task SaveChangesAsync(CancellationToken ct = default);
 }

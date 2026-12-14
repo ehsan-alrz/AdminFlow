@@ -99,6 +99,169 @@ public class TransactionServiceTests
         Assert.Equal(0, _repository.SaveCount);
     }
 
+    [Fact]
+    public async Task GetVisible_AsEmployee_ReturnsOnlyOwnTransactions()
+    {
+        var requester = Request(Roles.Employee, Guid.NewGuid());
+        _repository.Seed(Transaction.Create("Mine", "Body", requester.UserId, requester.DepartmentId));
+        _repository.Seed(Transaction.Create("Someone else", "Body", Guid.NewGuid(), requester.DepartmentId));
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Single(result.Value!);
+        Assert.Equal("Mine", result.Value![0].Subject);
+        Assert.Equal(requester.UserId, _repository.LastFilter!.CreatedByUserId);
+        Assert.Null(_repository.LastFilter.DepartmentId);
+    }
+
+    [Fact]
+    public async Task GetVisible_AsDepartmentManager_ReturnsOnlySameDepartment()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        _repository.Seed(Transaction.Create("In department", "Body", Guid.NewGuid(), requester.DepartmentId));
+        _repository.Seed(Transaction.Create("Other department", "Body", Guid.NewGuid(), Guid.NewGuid()));
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Single(result.Value!);
+        Assert.Equal("In department", result.Value![0].Subject);
+        Assert.Equal(requester.DepartmentId, _repository.LastFilter!.DepartmentId);
+        Assert.Null(_repository.LastFilter.CreatedByUserId);
+    }
+
+    [Fact]
+    public async Task GetVisible_AsSystemAdmin_ReturnsEverything()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        _repository.Seed(Transaction.Create("One", "Body", Guid.NewGuid(), Guid.NewGuid()));
+        _repository.Seed(Transaction.Create("Two", "Body", Guid.NewGuid(), null));
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.Value!.Count);
+        Assert.Null(_repository.LastFilter!.CreatedByUserId);
+        Assert.Null(_repository.LastFilter.DepartmentId);
+    }
+
+    [Fact]
+    public async Task GetVisible_AsManagerWithoutDepartment_ReturnsEmptyWithoutQuerying()
+    {
+        var requester = Request(Roles.DepartmentManager, departmentId: null);
+        _repository.Seed(Transaction.Create("Any", "Body", Guid.NewGuid(), Guid.NewGuid()));
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(result.Value!);
+        Assert.Equal(0, _repository.GetCallCount);
+    }
+
+    [Fact]
+    public async Task GetVisible_WithoutReadPermission_ReturnsForbidden()
+    {
+        var result = await _service.GetVisibleAsync(new TransactionRequester(Guid.NewGuid(), null, ["Guest"]));
+
+        Assert.Equal(TransactionError.Forbidden, result.Error);
+        Assert.Equal(0, _repository.GetCallCount);
+    }
+
+    [Fact]
+    public async Task GetById_AsEmployee_OwnTransaction_ReturnsIt()
+    {
+        var requester = Request(Roles.Employee, Guid.NewGuid());
+        var transaction = Transaction.Create("Mine", "Body", requester.UserId, requester.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(transaction.Id, result.Value!.Id);
+    }
+
+    [Fact]
+    public async Task GetById_AsEmployee_SomeoneElsesTransaction_ReturnsNotFound()
+    {
+        var requester = Request(Roles.Employee, Guid.NewGuid());
+        var transaction = Transaction.Create("Not mine", "Body", Guid.NewGuid(), requester.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public async Task GetById_AsManager_SameDepartment_ReturnsIt()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create("Team", "Body", Guid.NewGuid(), requester.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
+    public async Task GetById_AsManager_DifferentDepartment_ReturnsNotFound()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create("Other team", "Body", Guid.NewGuid(), Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public async Task GetById_AsManagerWithoutDepartment_ReturnsNotFound()
+    {
+        var requester = Request(Roles.DepartmentManager, departmentId: null);
+        var transaction = Transaction.Create("Any", "Body", Guid.NewGuid(), Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public async Task GetById_AsSystemAdmin_ReturnsAnyTransaction()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Any", "Body", Guid.NewGuid(), Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(transaction.Id, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(transaction.Id, result.Value!.Id);
+    }
+
+    [Fact]
+    public async Task GetById_WhenMissing_ReturnsNotFound()
+    {
+        var result = await _service.GetByIdAsync(Guid.NewGuid(), Request(Roles.SystemAdmin, null));
+
+        Assert.Equal(TransactionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public async Task GetById_WithoutReadPermission_ReturnsForbidden()
+    {
+        var transaction = Transaction.Create("Any", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+
+        var result = await _service.GetByIdAsync(
+            transaction.Id, new TransactionRequester(Guid.NewGuid(), null, ["Guest"]));
+
+        Assert.Equal(TransactionError.Forbidden, result.Error);
+    }
+
     private static TransactionRequester Request(string role, Guid? departmentId) =>
         new(Guid.NewGuid(), departmentId, [role]);
 
@@ -108,6 +271,10 @@ public class TransactionServiceTests
 
         public IReadOnlyList<Transaction> Items => _items;
         public int SaveCount { get; private set; }
+        public int GetCallCount { get; private set; }
+        public TransactionFilter? LastFilter { get; private set; }
+
+        public void Seed(Transaction transaction) => _items.Add(transaction);
 
         public void Add(Transaction transaction) => _items.Add(transaction);
 
@@ -116,5 +283,24 @@ public class TransactionServiceTests
             SaveCount++;
             return Task.CompletedTask;
         }
+
+        public Task<IReadOnlyList<Transaction>> GetAsync(
+            TransactionFilter filter, CancellationToken ct = default)
+        {
+            GetCallCount++;
+            LastFilter = filter;
+
+            var query = _items.AsEnumerable();
+            if (filter.CreatedByUserId is { } creator)
+                query = query.Where(t => t.CreatedByUserId == creator);
+            if (filter.DepartmentId is { } department)
+                query = query.Where(t => t.DepartmentId == department);
+
+            return Task.FromResult<IReadOnlyList<Transaction>>(
+                query.OrderByDescending(t => t.CreatedAtUtc).ToList());
+        }
+
+        public Task<Transaction?> FindAsync(Guid id, CancellationToken ct = default) =>
+            Task.FromResult(_items.SingleOrDefault(t => t.Id == id));
     }
 }
