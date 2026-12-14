@@ -1,11 +1,14 @@
-export type Transaction = {
+export type TransactionSummary = {
   id: string;
   subject: string;
-  body: string;
   status: string;
   createdByUserId: string;
   departmentId: string | null;
   createdAtUtc: string;
+};
+
+export type Transaction = TransactionSummary & {
+  body: string;
 };
 
 export type CreateTransactionInput = {

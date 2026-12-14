@@ -28,7 +28,7 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
         builder.Property(t => t.CreatedByUserId)
             .IsRequired();
 
-        builder.HasIndex(t => t.CreatedByUserId);
-        builder.HasIndex(t => t.DepartmentId);
+        builder.HasIndex(t => new { t.CreatedByUserId, t.CreatedAtUtc });
+        builder.HasIndex(t => new { t.DepartmentId, t.CreatedAtUtc });
     }
 }

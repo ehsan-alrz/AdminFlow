@@ -17,16 +17,25 @@ public sealed class TransactionRepository(AppDbContext context) : ITransactionRe
 
         if (filter.CreatedByUserId is { } creator)
         {
-            query = query.Where(transaction => transaction.CreatedByUserId == creator);
+            if (filter.DepartmentId is { } department)
+            {
+                query = query.Where(transaction =>
+                    transaction.CreatedByUserId == creator ||
+                    transaction.DepartmentId == department);
+            }
+            else
+            {
+                query = query.Where(transaction => transaction.CreatedByUserId == creator);
+            }
         }
-
-        if (filter.DepartmentId is { } department)
+        else if (filter.DepartmentId is { } department)
         {
             query = query.Where(transaction => transaction.DepartmentId == department);
         }
 
         return await query
             .OrderByDescending(transaction => transaction.CreatedAtUtc)
+            .ThenBy(transaction => transaction.Id)
             .Take(ListLimit)
             .ToListAsync(ct);
     }

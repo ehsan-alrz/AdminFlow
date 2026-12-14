@@ -9,10 +9,23 @@ public record TransactionDto(
     Guid? DepartmentId,
     DateTime CreatedAtUtc);
 
+/// <summary>
+/// List projection: everything the list screen needs, without the full body.
+/// </summary>
+public record TransactionSummaryDto(
+    Guid Id,
+    string Subject,
+    string Status,
+    Guid CreatedByUserId,
+    Guid? DepartmentId,
+    DateTime CreatedAtUtc);
+
 public record CreateTransactionRequest(string Subject, string Body);
 
 /// <summary>
-/// Visibility filter for transaction queries. Both values null means "no filter" (scope All).
+/// Visibility filter for transaction queries. A null value means "no restriction".
+/// When both values are set, a row matches if it satisfies either of them
+/// (a department-scoped caller also sees their own older records).
 /// </summary>
 public record TransactionFilter(Guid? CreatedByUserId, Guid? DepartmentId);
 

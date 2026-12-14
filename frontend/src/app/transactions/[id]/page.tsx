@@ -3,17 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { listDepartments } from "@/lib/departments";
 import { getTransaction } from "@/lib/server-transactions";
-
-const dateFormatter = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-const statusClass: Record<string, string> = {
-  Submitted: "bg-blue-50 text-blue-700",
-  Approved: "bg-green-50 text-green-700",
-  Rejected: "bg-red-50 text-red-700",
-};
+import { formatTransactionDate, transactionStatusClass } from "@/lib/transaction-display";
 
 export default async function TransactionDetailPage({
   params,
@@ -37,6 +27,11 @@ export default async function TransactionDetailPage({
     ? (departments.find((item) => item.id === transaction.departmentId)?.name ?? "Unknown")
     : "—";
 
+  const requestedBy =
+    transaction.createdByUserId === user.id
+      ? `${user.fullName} (you)`
+      : `User ${transaction.createdByUserId.slice(0, 8)}…`;
+
   return (
     <main className="min-h-screen bg-gray-50 p-6">
       <div className="mx-auto max-w-3xl space-y-6">
@@ -45,11 +40,16 @@ export default async function TransactionDetailPage({
             ← Transactions
           </Link>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold text-gray-900">{transaction.subject}</h1>
+            <h1
+              className="text-2xl font-semibold text-gray-900"
+              data-testid="transaction-subject"
+            >
+              {transaction.subject}
+            </h1>
             <span
-              className={`rounded-full px-2.5 py-1 text-xs ${
-                statusClass[transaction.status] ?? "bg-gray-100 text-gray-600"
-              }`}
+              className={`rounded-full px-2.5 py-1 text-xs ${transactionStatusClass(
+                transaction.status,
+              )}`}
             >
               {transaction.status}
             </span>
@@ -61,7 +61,7 @@ export default async function TransactionDetailPage({
             <div>
               <dt className="text-xs uppercase text-gray-500">Created</dt>
               <dd className="text-gray-900">
-                {dateFormatter.format(new Date(transaction.createdAtUtc))}
+                {formatTransactionDate(transaction.createdAtUtc)}
               </dd>
             </div>
             <div>
@@ -70,7 +70,9 @@ export default async function TransactionDetailPage({
             </div>
             <div>
               <dt className="text-xs uppercase text-gray-500">Requested by</dt>
-              <dd className="font-mono text-xs text-gray-700">{transaction.createdByUserId}</dd>
+              <dd className="text-gray-900" title={transaction.createdByUserId}>
+                {requestedBy}
+              </dd>
             </div>
             <div>
               <dt className="text-xs uppercase text-gray-500">Reference</dt>

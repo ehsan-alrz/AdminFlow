@@ -26,6 +26,24 @@ check(
   `status=${anon.status}`,
 );
 
+const anonymousList = await fetch(`${app}/api/transactions`);
+check(
+  "anonymous API list is rejected with 401",
+  anonymousList.status === 401,
+  `status=${anonymousList.status}`,
+);
+
+const anonymousCreate = await fetch(`${app}/api/transactions`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ subject: "Anonymous", body: "Anonymous" }),
+});
+check(
+  "anonymous create is rejected with 401",
+  anonymousCreate.status === 401,
+  `status=${anonymousCreate.status}`,
+);
+
 if (!email || !password) {
   console.log("\nSMOKE_EMAIL / SMOKE_PASSWORD not set: write checks skipped");
   process.exit(results.every((r) => r.ok) ? 0 : 1);
@@ -118,6 +136,11 @@ if (createdBody) {
     typeof listed?.createdAtUtc === "string" && listed.createdAtUtc.endsWith("Z"),
     `createdAtUtc=${listed?.createdAtUtc ?? "-"}`,
   );
+  check(
+    "list rows omit the transaction body",
+    Boolean(listed) && !("body" in listed),
+    listed ? `keys=${Object.keys(listed).join("|")}` : "-",
+  );
 
   const apiDetail = await fetch(`${app}/api/transactions/${createdBody.id}`, {
     headers: { cookie },
@@ -142,7 +165,9 @@ if (createdBody) {
   const listHtml = listPage.ok ? await listPage.text() : "";
   check(
     "signed-in /transactions lists the transaction",
-    listPage.ok && listHtml.includes(subject),
+    listPage.ok &&
+      listHtml.includes('data-testid="transaction-subject"') &&
+      listHtml.includes(subject),
     `status=${listPage.status}`,
   );
 
@@ -153,7 +178,9 @@ if (createdBody) {
   const detailHtml = detailPage.ok ? await detailPage.text() : "";
   check(
     "detail page shows the transaction",
-    detailPage.ok && detailHtml.includes(subject),
+    detailPage.ok &&
+      detailHtml.includes('data-testid="transaction-subject"') &&
+      detailHtml.includes(subject),
     `status=${detailPage.status}`,
   );
 
@@ -164,26 +191,12 @@ if (createdBody) {
   check("unknown transaction id shows the 404 page", missingPage.status === 404, `status=${missingPage.status}`);
 }
 
-const anonymousList = await fetch(`${app}/api/transactions`);
-check(
-  "anonymous API list is rejected with 401",
-  anonymousList.status === 401,
-  `status=${anonymousList.status}`,
-);
-
 const invalid = await fetch(`${app}/api/transactions`, {
   method: "POST",
   headers: { "content-type": "application/json", cookie },
   body: JSON.stringify({ subject: "   ", body: "Body" }),
 });
 check("blank subject is rejected with 400", invalid.status === 400, `status=${invalid.status}`);
-
-const anonymous = await fetch(`${app}/api/transactions`, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ subject: "Anonymous", body: "Anonymous" }),
-});
-check("anonymous create is rejected with 401", anonymous.status === 401, `status=${anonymous.status}`);
 
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

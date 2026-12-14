@@ -90,9 +90,9 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CreatedByUserId");
+                    b.HasIndex("CreatedByUserId", "CreatedAtUtc");
 
-                    b.HasIndex("DepartmentId");
+                    b.HasIndex("DepartmentId", "CreatedAtUtc");
 
                     b.ToTable("Transactions", (string)null);
                 });

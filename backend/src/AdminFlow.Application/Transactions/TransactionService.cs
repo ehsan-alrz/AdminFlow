@@ -42,7 +42,7 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }
 
-    public async Task<TransactionResult<IReadOnlyList<TransactionDto>>> GetVisibleAsync(
+    public async Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetVisibleAsync(
         TransactionRequester requester,
         CancellationToken ct = default)
     {
@@ -50,26 +50,22 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
 
         if (scope is null)
         {
-            return TransactionResult<IReadOnlyList<TransactionDto>>.Fail(
+            return TransactionResult<IReadOnlyList<TransactionSummaryDto>>.Fail(
                 TransactionError.Forbidden, "You are not allowed to read transactions.");
         }
 
-        if (scope is AccessScope.Department && requester.DepartmentId is null)
-        {
-            return TransactionResult<IReadOnlyList<TransactionDto>>.Ok([]);
-        }
-
-        var filter = scope switch
+        var filter = scope.Value switch
         {
             AccessScope.Own => new TransactionFilter(requester.UserId, null),
-            AccessScope.Department => new TransactionFilter(null, requester.DepartmentId),
-            _ => new TransactionFilter(null, null)
+            AccessScope.Department => new TransactionFilter(requester.UserId, requester.DepartmentId),
+            AccessScope.All => new TransactionFilter(null, null),
+            _ => throw new InvalidOperationException($"Unsupported access scope '{scope}'.")
         };
 
         var transactions = await repository.GetAsync(filter, ct);
 
-        return TransactionResult<IReadOnlyList<TransactionDto>>.Ok(
-            transactions.Select(Map).ToList());
+        return TransactionResult<IReadOnlyList<TransactionSummaryDto>>.Ok(
+            transactions.Select(MapSummary).ToList());
     }
 
     public async Task<TransactionResult<TransactionDto>> GetByIdAsync(
@@ -102,10 +98,11 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         {
             AccessScope.All => true,
             AccessScope.Department =>
-                requester.DepartmentId is { } departmentId &&
-                transaction.DepartmentId == departmentId,
+                (requester.DepartmentId is { } departmentId &&
+                 transaction.DepartmentId == departmentId) ||
+                transaction.CreatedByUserId == requester.UserId,
             AccessScope.Own => transaction.CreatedByUserId == requester.UserId,
-            _ => false
+            _ => throw new InvalidOperationException($"Unsupported access scope '{scope}'.")
         };
 
     private static TransactionDto Map(Transaction transaction) =>
@@ -113,6 +110,15 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
             transaction.Id,
             transaction.Subject,
             transaction.Body,
+            transaction.Status.ToString(),
+            transaction.CreatedByUserId,
+            transaction.DepartmentId,
+            AsUtc(transaction.CreatedAtUtc));
+
+    private static TransactionSummaryDto MapSummary(Transaction transaction) =>
+        new(
+            transaction.Id,
+            transaction.Subject,
             transaction.Status.ToString(),
             transaction.CreatedByUserId,
             transaction.DepartmentId,

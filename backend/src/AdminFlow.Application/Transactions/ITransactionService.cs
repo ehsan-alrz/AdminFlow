@@ -7,7 +7,7 @@ public interface ITransactionService
         TransactionRequester requester,
         CancellationToken ct = default);
 
-    Task<TransactionResult<IReadOnlyList<TransactionDto>>> GetVisibleAsync(
+    Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetVisibleAsync(
         TransactionRequester requester,
         CancellationToken ct = default);
 

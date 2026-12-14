@@ -46,16 +46,20 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetAsync_WithDepartmentFilter_ReturnsOnlyThatDepartment()
+    public async Task GetAsync_WithDepartmentFilter_ReturnsDepartmentAndOwnRows()
     {
+        var callerId = Guid.NewGuid();
         await AddAsync(
             New("Other department", Guid.NewGuid(), _otherDepartmentId, Moment(1)),
             New("No department", Guid.NewGuid(), null, Moment(2)),
-            New("In department", Guid.NewGuid(), _departmentId, Moment(3)));
+            New("In department", Guid.NewGuid(), _departmentId, Moment(3)),
+            New("Own from old department", callerId, _otherDepartmentId, Moment(4)));
 
-        var rows = await _repository.GetAsync(new TransactionFilter(null, _departmentId));
+        var rows = await _repository.GetAsync(new TransactionFilter(callerId, _departmentId));
 
-        Assert.Equal(new[] { "In department" }, rows.Select(row => row.Subject));
+        Assert.Equal(
+            new[] { "Own from old department", "In department" },
+            rows.Select(row => row.Subject));
     }
 
     [Fact]
