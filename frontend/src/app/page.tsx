@@ -32,6 +32,11 @@ export default async function Home() {
                 New transaction
               </Link>
             )}
+            {user.permissions.includes("users.manage") && (
+              <Link href="/users" className="text-sm text-blue-600 hover:underline">
+                Users
+              </Link>
+            )}
             <Link href="/departments" className="text-sm text-blue-600 hover:underline">
               Departments
             </Link>

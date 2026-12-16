@@ -1,6 +1,7 @@
 ﻿using AdminFlow.Application.Auth;
 using AdminFlow.Application.Departments;
 using AdminFlow.Application.Transactions;
+using AdminFlow.Application.Users;
 using AdminFlow.Infrastructure.Identity;
 using AdminFlow.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http;
@@ -54,6 +55,8 @@ public static class DependencyInjection
         services.AddScoped<IDepartmentService, DepartmentService>();
         services.AddScoped<ITransactionRepository, TransactionRepository>();
         services.AddScoped<ITransactionService, TransactionService>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IUserService, UserService>();
 
         return services;
     }
