@@ -37,9 +37,17 @@ public sealed record UserResult<T>(T? Value, UserError Error, IReadOnlyList<stri
 /// Result of the Identity-backed create call; Identity failures (weak password, duplicate
 /// user name) surface as messages so the Application layer never sees Identity types.
 /// </summary>
-public sealed record UserCreateOutcome(Guid Id, bool Succeeded, IReadOnlyList<string> Errors)
+public sealed record UserCreateOutcome(
+    Guid Id,
+    bool Succeeded,
+    bool IsConflict,
+    IReadOnlyList<string> Errors)
 {
-    public static UserCreateOutcome Ok(Guid id) => new(id, true, []);
+    public static UserCreateOutcome Ok(Guid id) => new(id, true, false, []);
 
-    public static UserCreateOutcome Fail(params string[] errors) => new(Guid.Empty, false, errors);
+    public static UserCreateOutcome Fail(params string[] errors) =>
+        new(Guid.Empty, false, false, errors);
+
+    public static UserCreateOutcome Conflict(params string[] errors) =>
+        new(Guid.Empty, false, true, errors);
 }

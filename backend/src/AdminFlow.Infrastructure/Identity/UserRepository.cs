@@ -53,15 +53,46 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
             IsActive = true
         };
 
-        var created = await userManager.CreateAsync(user, password);
+        IdentityResult created;
+
+        try
+        {
+            created = await userManager.CreateAsync(user, password);
+        }
+        catch (DbUpdateException)
+        {
+            // Another admin created the same account between the pre-check and this
+            // insert; the unique index rejected it. Report a conflict, not a 500.
+            if (await userManager.FindByEmailAsync(email) is not null)
+            {
+                return UserCreateOutcome.Conflict(
+                    $"A user with email '{email}' already exists.");
+            }
+
+            throw;
+        }
 
         if (!created.Succeeded)
         {
-            return UserCreateOutcome.Fail(
-                created.Errors.Select(error => error.Description).ToArray());
+            var messages = created.Errors.Select(error => error.Description).ToArray();
+
+            return created.Errors.Any(error => error.Code is "DuplicateEmail" or "DuplicateUserName")
+                ? UserCreateOutcome.Conflict(messages)
+                : UserCreateOutcome.Fail(messages);
         }
 
-        var roleAssigned = await userManager.AddToRoleAsync(user, role);
+        IdentityResult roleAssigned;
+
+        try
+        {
+            roleAssigned = await userManager.AddToRoleAsync(user, role);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The store throws when the role is missing instead of returning a result.
+            await userManager.DeleteAsync(user);
+            return UserCreateOutcome.Fail(ex.Message);
+        }
 
         if (!roleAssigned.Succeeded)
         {

@@ -22,6 +22,16 @@ public sealed class UserService(
             return Validation("Email, full name and password are required.");
         }
 
+        if (email.Length > 256)
+        {
+            return Validation("Email must be 256 characters or fewer.");
+        }
+
+        if (fullName.Length > 200)
+        {
+            return Validation("Full name must be 200 characters or fewer.");
+        }
+
         if (!Roles.All.Contains(request.Role))
         {
             return Validation($"Unknown role '{request.Role}'.");
@@ -58,6 +68,12 @@ public sealed class UserService(
 
         var outcome = await users.CreateAsync(
             email, fullName, password, request.Role, request.DepartmentId, ct);
+
+        if (outcome.IsConflict)
+        {
+            return UserResult<UserSummaryDto>.Fail(
+                UserError.Conflict, outcome.Errors.ToArray());
+        }
 
         if (!outcome.Succeeded)
         {

@@ -135,6 +135,39 @@ public class UserServiceTests
     }
 
     [Fact]
+    public async Task Create_WithOverlongFullName_ReturnsValidationWithoutCreating()
+    {
+        var result = await _service.CreateAsync(new CreateUserRequest(
+            "ada@example.com", new string('a', 201), "Passw0rd!", Roles.Auditor, null));
+
+        Assert.Equal(UserError.Validation, result.Error);
+        Assert.Empty(_users.Created);
+    }
+
+    [Fact]
+    public async Task Create_WithOverlongEmail_ReturnsValidationWithoutCreating()
+    {
+        var email = $"{new string('a', 250)}@example.com";
+
+        var result = await _service.CreateAsync(new CreateUserRequest(
+            email, "Ada Lovelace", "Passw0rd!", Roles.Auditor, null));
+
+        Assert.Equal(UserError.Validation, result.Error);
+        Assert.Empty(_users.Created);
+    }
+
+    [Fact]
+    public async Task Create_WhenRepositoryReportsDuplicate_ReturnsConflict()
+    {
+        _users.CreateAsConflict = true;
+
+        var result = await _service.CreateAsync(new CreateUserRequest(
+            "ada@example.com", "Ada Lovelace", "Passw0rd!", Roles.Auditor, null));
+
+        Assert.Equal(UserError.Conflict, result.Error);
+    }
+
+    [Fact]
     public async Task Create_WhenIdentityRejectsThePassword_ReturnsValidation()
     {
         _users.FailCreate = true;
@@ -154,6 +187,7 @@ public class UserServiceTests
         public List<CreateCall> Created { get; } = [];
         public List<string> CreateErrors { get; } = [];
         public bool FailCreate { get; set; }
+        public bool CreateAsConflict { get; set; }
 
         public void Seed(UserSummaryDto user) => _items.Add(user);
 
@@ -173,6 +207,12 @@ public class UserServiceTests
             CancellationToken ct = default)
         {
             Created.Add(new CreateCall(email, fullName, password, role, departmentId));
+
+            if (CreateAsConflict)
+            {
+                return Task.FromResult(UserCreateOutcome.Conflict(
+                    "A user with that email already exists."));
+            }
 
             if (FailCreate)
             {

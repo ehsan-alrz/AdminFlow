@@ -119,13 +119,29 @@ const duplicate = await fetch(`${app}/api/users`, {
   method: "POST",
   headers: jsonHeaders,
   body: JSON.stringify({
-    email: employeeEmail,
+    email: employeeEmail.toUpperCase(),
     fullName: "Smoke Employee Again",
     password: employeePassword,
     role: "Auditor",
   }),
 });
 check("duplicate email is rejected with 409", duplicate.status === 409, `status=${duplicate.status}`);
+
+const overlong = await fetch(`${app}/api/users`, {
+  method: "POST",
+  headers: jsonHeaders,
+  body: JSON.stringify({
+    email: `smk-long-${suffix}@example.com`,
+    fullName: "x".repeat(201),
+    password: employeePassword,
+    role: "Auditor",
+  }),
+});
+check(
+  "an overlong full name is rejected with 400",
+  overlong.status === 400,
+  `status=${overlong.status}`,
+);
 
 if (createdBody) {
   const employeeCookie = await loginAs(employeeEmail, employeePassword);
