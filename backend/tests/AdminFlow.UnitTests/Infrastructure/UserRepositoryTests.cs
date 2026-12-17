@@ -201,10 +201,29 @@ public sealed class UserRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SetActiveAsync_TogglesIsActive()
+    public async Task UpdateAsync_WhenTheRoleWriteFails_StillRotatesTheSecurityStamp()
+    {
+        var user = await CreateUserAsync(
+            "ada@example.com", "Ada Lovelace", Roles.Employee, departmentId: null);
+        var oldSecurityStamp = await _userManager.GetSecurityStampAsync(user);
+
+        var outcome = await _repository.UpdateAsync(
+            user.Id, "Grace Hopper", "Wizard", departmentId: null);
+
+        Assert.False(outcome.Succeeded);
+        var unchanged = await _userManager.FindByIdAsync(user.Id.ToString());
+        Assert.NotNull(unchanged);
+        Assert.NotEqual(oldSecurityStamp, await _userManager.GetSecurityStampAsync(unchanged!));
+        Assert.Equal("Ada Lovelace", unchanged!.FullName);
+        Assert.Equal([Roles.Employee], await _userManager.GetRolesAsync(unchanged));
+    }
+
+    [Fact]
+    public async Task SetActiveAsync_TogglesIsActiveAndRotatesTheSecurityStamp()
     {
         var user = await CreateUserAsync(
             "ada@example.com", "Ada Lovelace", Roles.Auditor, departmentId: null);
+        var initialStamp = await _userManager.GetSecurityStampAsync(user);
 
         var deactivated = await _repository.SetActiveAsync(user.Id, isActive: false);
 
@@ -212,13 +231,18 @@ public sealed class UserRepositoryTests : IAsyncLifetime
         var inactive = await _repository.FindAsync(user.Id);
         Assert.NotNull(inactive);
         Assert.False(inactive!.IsActive);
-        Assert.False((await _userManager.FindByIdAsync(user.Id.ToString()))!.IsActive);
+        var inactiveUser = await _userManager.FindByIdAsync(user.Id.ToString());
+        Assert.False(inactiveUser!.IsActive);
+        var inactiveStamp = await _userManager.GetSecurityStampAsync(inactiveUser);
+        Assert.NotEqual(initialStamp, inactiveStamp);
 
         var reactivated = await _repository.SetActiveAsync(user.Id, isActive: true);
 
         Assert.True(reactivated.Succeeded);
         Assert.True((await _repository.FindAsync(user.Id))!.IsActive);
-        Assert.True((await _userManager.FindByIdAsync(user.Id.ToString()))!.IsActive);
+        var activeUser = await _userManager.FindByIdAsync(user.Id.ToString());
+        Assert.True(activeUser!.IsActive);
+        Assert.NotEqual(inactiveStamp, await _userManager.GetSecurityStampAsync(activeUser));
     }
 
     [Fact]

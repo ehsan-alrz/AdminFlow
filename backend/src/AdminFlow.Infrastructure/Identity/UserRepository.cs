@@ -150,6 +150,17 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
 
         if (roleChanged)
         {
+            // Persist the rotated stamp before touching role rows: role writes save
+            // independently, so a partial failure must never leave the old cookie valid.
+            user.SecurityStamp = Guid.NewGuid().ToString();
+            var stampUpdated = await userManager.UpdateAsync(user);
+
+            if (!stampUpdated.Succeeded)
+            {
+                return UserUpdateOutcome.Fail(
+                    stampUpdated.Errors.Select(error => error.Description).ToArray());
+            }
+
             if (!currentRoles.Contains(role, StringComparer.Ordinal))
             {
                 IdentityResult added;
@@ -161,6 +172,11 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
                 catch (InvalidOperationException ex)
                 {
                     return UserUpdateOutcome.Fail(ex.Message);
+                }
+                catch (DbUpdateException)
+                {
+                    return UserUpdateOutcome.Fail(
+                        "The user's role could not be updated. Reload and try again.");
                 }
 
                 if (!added.Succeeded)
@@ -174,7 +190,17 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
                          .Where(existing => !string.Equals(existing, role, StringComparison.Ordinal))
                          .ToList())
             {
-                var removed = await userManager.RemoveFromRoleAsync(user, staleRole);
+                IdentityResult removed;
+
+                try
+                {
+                    removed = await userManager.RemoveFromRoleAsync(user, staleRole);
+                }
+                catch (DbUpdateException)
+                {
+                    return UserUpdateOutcome.Fail(
+                        "The user's role could not be updated. Reload and try again.");
+                }
 
                 if (!removed.Succeeded)
                 {
@@ -186,12 +212,6 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
 
         user.FullName = fullName;
         user.DepartmentId = departmentId;
-
-        if (roleChanged)
-        {
-            // Old cookies must not keep the previous role's permissions.
-            user.SecurityStamp = Guid.NewGuid().ToString();
-        }
 
         IdentityResult updated;
 

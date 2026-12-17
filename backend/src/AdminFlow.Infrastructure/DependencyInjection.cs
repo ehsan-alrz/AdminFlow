@@ -68,6 +68,7 @@ public static class DependencyInjection
                         userManager.Options.ClaimsIdentity.SecurityStampClaimType);
 
                     if (user is null || !user.IsActive ||
+                        string.IsNullOrEmpty(stamp) ||
                         !string.Equals(user.SecurityStamp, stamp, StringComparison.Ordinal))
                     {
                         context.RejectPrincipal();

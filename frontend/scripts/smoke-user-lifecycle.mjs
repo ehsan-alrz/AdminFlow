@@ -216,6 +216,15 @@ if (department && user) {
     `status=${reactivated.response.status}, isActive=${reactivated.body?.isActive}`,
   );
 
+  if (managerSession) {
+    const staleAfterReactivate = await api(managerSession.cookie, "/api/auth/me");
+    check(
+      "reactivation does not revive the old session cookie",
+      staleAfterReactivate.response.status === 401,
+      `status=${staleAfterReactivate.response.status}`,
+    );
+  }
+
   const activePage = await usersPage(admin.cookie);
   check(
     "users page shows the account active again",

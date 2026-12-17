@@ -14,24 +14,11 @@ type Props = {
 
 export function UsersManager({ initial, departments, currentUserId }: Props) {
   const router = useRouter();
-  const [users, setUsers] = useState(initial);
   const [editing, setEditing] = useState<UserSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
-  function handleSaved(saved: UserSummary) {
-    setUsers((items) => {
-      const exists = items.some((item) => item.id === saved.id);
-      const next = exists
-        ? items.map((item) => (item.id === saved.id ? saved : item))
-        : [...items, saved];
-
-      return next.sort(
-        (left, right) =>
-          left.fullName.localeCompare(right.fullName) ||
-          left.email.localeCompare(right.email),
-      );
-    });
+  function handleSaved() {
     setEditing(null);
     setError(null);
     router.refresh();
@@ -42,10 +29,7 @@ export function UsersManager({ initial, departments, currentUserId }: Props) {
     setBusyUserId(user.id);
 
     try {
-      const updated = await setUserActive(user.id, !user.isActive);
-      setUsers((items) =>
-        items.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      await setUserActive(user.id, !user.isActive);
       router.refresh();
     } catch (cause) {
       if (cause instanceof UserApiError && cause.status === 401) {
@@ -87,14 +71,14 @@ export function UsersManager({ initial, departments, currentUserId }: Props) {
             </tr>
           </thead>
           <tbody>
-            {users.length === 0 && (
+            {initial.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                   No users yet.
                 </td>
               </tr>
             )}
-            {users.map((row) => {
+            {initial.map((row) => {
               const isSelf = row.id === currentUserId;
               const isBusy = busyUserId === row.id;
 
