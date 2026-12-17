@@ -6,7 +6,8 @@ public record UserSummaryDto(
     string FullName,
     string Role,
     Guid? DepartmentId,
-    string? DepartmentName);
+    string? DepartmentName,
+    bool IsActive = true);
 
 public record CreateUserRequest(
     string Email,
@@ -15,12 +16,18 @@ public record CreateUserRequest(
     string Role,
     Guid? DepartmentId);
 
+public record UpdateUserRequest(
+    string FullName,
+    string Role,
+    Guid? DepartmentId);
+
 public enum UserError
 {
     None,
     Validation,
     Conflict,
-    Forbidden
+    Forbidden,
+    NotFound
 }
 
 public sealed record UserResult<T>(T? Value, UserError Error, IReadOnlyList<string> Messages)
@@ -50,4 +57,21 @@ public sealed record UserCreateOutcome(
 
     public static UserCreateOutcome Conflict(params string[] errors) =>
         new(Guid.Empty, false, true, errors);
+}
+
+/// <summary>
+/// Result of an Identity-backed update or activation; a missing account is distinct so
+/// concurrent deletes surface as 404 instead of a validation error.
+/// </summary>
+public sealed record UserUpdateOutcome(
+    bool Succeeded,
+    bool NotFound,
+    IReadOnlyList<string> Errors)
+{
+    public static UserUpdateOutcome Ok() => new(true, false, []);
+
+    public static UserUpdateOutcome Missing() => new(false, true, []);
+
+    public static UserUpdateOutcome Fail(params string[] errors) =>
+        new(false, false, errors);
 }

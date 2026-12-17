@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { listDepartments } from "@/lib/departments";
 import { listUsers } from "@/lib/server-users";
-import { UserForm } from "@/components/user-form";
+import { UsersManager } from "@/components/users-manager";
 
 export default async function UsersPage() {
   const user = await getCurrentUser();
@@ -52,43 +52,11 @@ export default async function UsersPage() {
           </p>
         </header>
 
-        <UserForm departments={activeDepartments} />
-
-        <section className="overflow-hidden rounded-xl bg-white shadow">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-              <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">Department</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="px-4 py-8 text-center text-gray-500">
-                    No users yet.
-                  </td>
-                </tr>
-              )}
-              {users.map((row) => (
-                <tr key={row.id} className="border-t border-gray-100">
-                  <td className="px-4 py-3 text-gray-900">{row.fullName}</td>
-                  <td className="px-4 py-3 text-gray-700">{row.email}</td>
-                  <td className="px-4 py-3">
-                    <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs text-blue-700">
-                      {row.role || "No role"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-gray-700">
-                    {row.departmentName ?? "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <UsersManager
+          initial={users}
+          departments={activeDepartments}
+          currentUserId={user.id}
+        />
       </div>
     </main>
   );

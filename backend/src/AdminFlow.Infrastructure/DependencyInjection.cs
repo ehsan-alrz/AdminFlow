@@ -1,9 +1,11 @@
-﻿using AdminFlow.Application.Auth;
+﻿using System.Security.Claims;
+using AdminFlow.Application.Auth;
 using AdminFlow.Application.Departments;
 using AdminFlow.Application.Transactions;
 using AdminFlow.Application.Users;
 using AdminFlow.Infrastructure.Identity;
 using AdminFlow.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -47,6 +49,30 @@ public static class DependencyInjection
                 {
                     ctx.Response.StatusCode = 403;
                     return Task.CompletedTask;
+                };
+                options.Events.OnValidatePrincipal = async context =>
+                {
+                    var userManager = context.HttpContext.RequestServices
+                        .GetRequiredService<UserManager<ApplicationUser>>();
+                    var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+
+                    if (!Guid.TryParse(userId, out var id))
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+                        return;
+                    }
+
+                    var user = await userManager.FindByIdAsync(id.ToString());
+                    var stamp = context.Principal?.FindFirstValue(
+                        userManager.Options.ClaimsIdentity.SecurityStampClaimType);
+
+                    if (user is null || !user.IsActive ||
+                        !string.Equals(user.SecurityStamp, stamp, StringComparison.Ordinal))
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+                    }
                 };
             });
 

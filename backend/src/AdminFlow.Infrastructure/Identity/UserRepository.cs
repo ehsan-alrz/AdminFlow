@@ -26,10 +26,34 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
                 user.FullName,
                 roles.FirstOrDefault() ?? string.Empty,
                 user.DepartmentId,
-                user.Department?.Name));
+                user.Department?.Name,
+                user.IsActive));
         }
 
         return summaries;
+    }
+
+    public async Task<UserSummaryDto?> FindAsync(Guid id, CancellationToken ct = default)
+    {
+        var user = await userManager.Users
+            .Include(candidate => candidate.Department)
+            .SingleOrDefaultAsync(candidate => candidate.Id == id, ct);
+
+        if (user is null)
+        {
+            return null;
+        }
+
+        var roles = await userManager.GetRolesAsync(user);
+
+        return new UserSummaryDto(
+            user.Id,
+            user.Email ?? string.Empty,
+            user.FullName,
+            roles.FirstOrDefault() ?? string.Empty,
+            user.DepartmentId,
+            user.Department?.Name,
+            user.IsActive);
     }
 
     public async Task<bool> EmailExistsAsync(string email, CancellationToken ct = default) =>
@@ -104,5 +128,117 @@ public sealed class UserRepository(UserManager<ApplicationUser> userManager) : I
         }
 
         return UserCreateOutcome.Ok(user.Id);
+    }
+
+    public async Task<UserUpdateOutcome> UpdateAsync(
+        Guid id,
+        string fullName,
+        string role,
+        Guid? departmentId,
+        CancellationToken ct = default)
+    {
+        var user = await userManager.FindByIdAsync(id.ToString());
+
+        if (user is null)
+        {
+            return UserUpdateOutcome.Missing();
+        }
+
+        var currentRoles = await userManager.GetRolesAsync(user);
+        var roleChanged = currentRoles.Count != 1 ||
+                          !string.Equals(currentRoles[0], role, StringComparison.Ordinal);
+
+        if (roleChanged)
+        {
+            if (!currentRoles.Contains(role, StringComparer.Ordinal))
+            {
+                IdentityResult added;
+
+                try
+                {
+                    added = await userManager.AddToRoleAsync(user, role);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return UserUpdateOutcome.Fail(ex.Message);
+                }
+
+                if (!added.Succeeded)
+                {
+                    return UserUpdateOutcome.Fail(
+                        added.Errors.Select(error => error.Description).ToArray());
+                }
+            }
+
+            foreach (var staleRole in currentRoles
+                         .Where(existing => !string.Equals(existing, role, StringComparison.Ordinal))
+                         .ToList())
+            {
+                var removed = await userManager.RemoveFromRoleAsync(user, staleRole);
+
+                if (!removed.Succeeded)
+                {
+                    return UserUpdateOutcome.Fail(
+                        removed.Errors.Select(error => error.Description).ToArray());
+                }
+            }
+        }
+
+        user.FullName = fullName;
+        user.DepartmentId = departmentId;
+
+        if (roleChanged)
+        {
+            // Old cookies must not keep the previous role's permissions.
+            user.SecurityStamp = Guid.NewGuid().ToString();
+        }
+
+        IdentityResult updated;
+
+        try
+        {
+            updated = await userManager.UpdateAsync(user);
+        }
+        catch (DbUpdateException)
+        {
+            return UserUpdateOutcome.Fail(
+                "The user could not be updated. Reload and try again.");
+        }
+
+        if (!updated.Succeeded)
+        {
+            return UserUpdateOutcome.Fail(
+                updated.Errors.Select(error => error.Description).ToArray());
+        }
+
+        return UserUpdateOutcome.Ok();
+    }
+
+    public async Task<UserUpdateOutcome> SetActiveAsync(
+        Guid id, bool isActive, CancellationToken ct = default)
+    {
+        var user = await userManager.FindByIdAsync(id.ToString());
+
+        if (user is null)
+        {
+            return UserUpdateOutcome.Missing();
+        }
+
+        if (user.IsActive != isActive)
+        {
+            user.IsActive = isActive;
+            // An existing cookie must not come back to life if the account is reactivated.
+            user.SecurityStamp = Guid.NewGuid().ToString();
+        }
+
+        var updated = await userManager.UpdateAsync(user);
+
+        if (!updated.Succeeded)
+        {
+            return UserUpdateOutcome.Fail(
+                updated.Errors.Select(error => error.Description).ToArray());
+        }
+
+        return UserUpdateOutcome.Ok();
     }
 }

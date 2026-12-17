@@ -32,32 +32,12 @@ public sealed class UserService(
             return Validation("Full name must be 200 characters or fewer.");
         }
 
-        if (!Roles.All.Contains(request.Role))
+        var (departmentName, assignmentError) =
+            await ValidateAssignmentAsync(request.Role, request.DepartmentId, ct);
+
+        if (assignmentError is not null)
         {
-            return Validation($"Unknown role '{request.Role}'.");
-        }
-
-        string? departmentName = null;
-
-        if (request.DepartmentId is { } departmentId)
-        {
-            var department = await departments.FindAsync(departmentId, ct);
-
-            if (department is null)
-            {
-                return Validation("The selected department does not exist.");
-            }
-
-            if (!department.IsActive)
-            {
-                return Validation("The selected department is inactive.");
-            }
-
-            departmentName = department.Name;
-        }
-        else if (request.Role is Roles.Employee or Roles.DepartmentManager)
-        {
-            return Validation($"The {request.Role} role requires a department.");
+            return Validation(assignmentError);
         }
 
         if (await users.EmailExistsAsync(email, ct))
@@ -85,6 +65,126 @@ public sealed class UserService(
             outcome.Id, email, fullName, request.Role, request.DepartmentId, departmentName));
     }
 
+    public async Task<UserResult<UserSummaryDto>> UpdateAsync(
+        Guid id, UpdateUserRequest request, CancellationToken ct = default)
+    {
+        var existing = await users.FindAsync(id, ct);
+
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        var fullName = request.FullName?.Trim() ?? string.Empty;
+
+        if (fullName.Length == 0)
+        {
+            return Validation("Full name is required.");
+        }
+
+        if (fullName.Length > 200)
+        {
+            return Validation("Full name must be 200 characters or fewer.");
+        }
+
+        var (departmentName, assignmentError) =
+            await ValidateAssignmentAsync(request.Role, request.DepartmentId, ct);
+
+        if (assignmentError is not null)
+        {
+            return Validation(assignmentError);
+        }
+
+        var outcome = await users.UpdateAsync(
+            id, fullName, request.Role, request.DepartmentId, ct);
+
+        if (outcome.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!outcome.Succeeded)
+        {
+            return Validation(outcome.Errors.ToArray());
+        }
+
+        return UserResult<UserSummaryDto>.Ok(new UserSummaryDto(
+            id,
+            existing.Email,
+            fullName,
+            request.Role,
+            request.DepartmentId,
+            departmentName,
+            existing.IsActive));
+    }
+
+    public async Task<UserResult<UserSummaryDto>> SetActiveAsync(
+        Guid id, bool isActive, Guid requesterId, CancellationToken ct = default)
+    {
+        if (!isActive && id == requesterId)
+        {
+            return UserResult<UserSummaryDto>.Fail(
+                UserError.Conflict, "You cannot deactivate your own account.");
+        }
+
+        var existing = await users.FindAsync(id, ct);
+
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        var outcome = await users.SetActiveAsync(id, isActive, ct);
+
+        if (outcome.NotFound)
+        {
+            return NotFound();
+        }
+
+        if (!outcome.Succeeded)
+        {
+            return Validation(outcome.Errors.ToArray());
+        }
+
+        return UserResult<UserSummaryDto>.Ok(existing with { IsActive = isActive });
+    }
+
+    private async Task<(string? DepartmentName, string? Error)> ValidateAssignmentAsync(
+        string role, Guid? departmentId, CancellationToken ct)
+    {
+        if (!Roles.All.Contains(role))
+        {
+            return (null, $"Unknown role '{role}'.");
+        }
+
+        if (departmentId is { } id)
+        {
+            var department = await departments.FindAsync(id, ct);
+
+            if (department is null)
+            {
+                return (null, "The selected department does not exist.");
+            }
+
+            if (!department.IsActive)
+            {
+                return (null, "The selected department is inactive.");
+            }
+
+            return (department.Name, null);
+        }
+
+        if (role is Roles.Employee or Roles.DepartmentManager)
+        {
+            return (null, $"The {role} role requires a department.");
+        }
+
+        return (null, null);
+    }
+
     private static UserResult<UserSummaryDto> Validation(params string[] messages) =>
         UserResult<UserSummaryDto>.Fail(UserError.Validation, messages);
+
+    private static UserResult<UserSummaryDto> NotFound() =>
+        UserResult<UserSummaryDto>.Fail(UserError.NotFound, "User not found.");
 }

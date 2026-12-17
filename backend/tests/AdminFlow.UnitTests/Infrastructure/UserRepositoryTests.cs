@@ -123,6 +123,113 @@ public sealed class UserRepositoryTests : IAsyncLifetime
         Assert.Equal(0, await _context.Users.CountAsync());
     }
 
+    [Fact]
+    public async Task FindAsync_ReturnsTheSummaryWithRoleDepartmentAndStatus()
+    {
+        var department = await AddDepartmentAsync("Finance", "FIN");
+        var user = await CreateUserAsync(
+            "ada@example.com", "Ada Lovelace", Roles.Employee, department.Id);
+
+        var summary = await _repository.FindAsync(user.Id);
+
+        Assert.NotNull(summary);
+        Assert.Equal(user.Id, summary!.Id);
+        Assert.Equal("ada@example.com", summary.Email);
+        Assert.Equal("Ada Lovelace", summary.FullName);
+        Assert.Equal(Roles.Employee, summary.Role);
+        Assert.Equal(department.Id, summary.DepartmentId);
+        Assert.Equal("Finance", summary.DepartmentName);
+        Assert.True(summary.IsActive);
+    }
+
+    [Fact]
+    public async Task FindAsync_WhenUserDoesNotExist_ReturnsNull()
+    {
+        Assert.Null(await _repository.FindAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ReplacesTheFullNameRoleAndDepartment()
+    {
+        var oldDepartment = await AddDepartmentAsync("Support", "SUP");
+        var newDepartment = await AddDepartmentAsync("Finance", "FIN");
+        var user = await CreateUserAsync(
+            "ada@example.com", "Ada Lovelace", Roles.Employee, oldDepartment.Id);
+        var oldSecurityStamp = await _userManager.GetSecurityStampAsync(user);
+
+        var outcome = await _repository.UpdateAsync(
+            user.Id, "Grace Hopper", Roles.DepartmentManager, newDepartment.Id);
+
+        Assert.True(outcome.Succeeded);
+        var updated = await _userManager.FindByIdAsync(user.Id.ToString());
+        Assert.NotNull(updated);
+        Assert.Equal("Grace Hopper", updated!.FullName);
+        Assert.Equal(newDepartment.Id, updated.DepartmentId);
+        Assert.Equal([Roles.DepartmentManager], await _userManager.GetRolesAsync(updated));
+        Assert.NotEqual(oldSecurityStamp, await _userManager.GetSecurityStampAsync(updated));
+
+        var summary = await _repository.FindAsync(user.Id);
+        Assert.NotNull(summary);
+        Assert.Equal("Grace Hopper", summary!.FullName);
+        Assert.Equal(Roles.DepartmentManager, summary.Role);
+        Assert.Equal("Finance", summary.DepartmentName);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_NormalizesMultipleRolesToTheRequestedRole()
+    {
+        var user = await CreateUserAsync(
+            "ada@example.com", "Ada Lovelace", Roles.Employee, departmentId: null);
+        await _userManager.AddToRoleAsync(user, Roles.Auditor);
+
+        var outcome = await _repository.UpdateAsync(
+            user.Id, "Ada Lovelace", Roles.DepartmentManager, departmentId: null);
+
+        Assert.True(outcome.Succeeded);
+        var updated = await _userManager.FindByIdAsync(user.Id.ToString());
+        Assert.Equal([Roles.DepartmentManager], await _userManager.GetRolesAsync(updated!));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenTheUserDoesNotExist_ReturnsNotFound()
+    {
+        var outcome = await _repository.UpdateAsync(
+            Guid.NewGuid(), "Grace Hopper", Roles.Auditor, departmentId: null);
+
+        Assert.False(outcome.Succeeded);
+        Assert.True(outcome.NotFound);
+    }
+
+    [Fact]
+    public async Task SetActiveAsync_TogglesIsActive()
+    {
+        var user = await CreateUserAsync(
+            "ada@example.com", "Ada Lovelace", Roles.Auditor, departmentId: null);
+
+        var deactivated = await _repository.SetActiveAsync(user.Id, isActive: false);
+
+        Assert.True(deactivated.Succeeded);
+        var inactive = await _repository.FindAsync(user.Id);
+        Assert.NotNull(inactive);
+        Assert.False(inactive!.IsActive);
+        Assert.False((await _userManager.FindByIdAsync(user.Id.ToString()))!.IsActive);
+
+        var reactivated = await _repository.SetActiveAsync(user.Id, isActive: true);
+
+        Assert.True(reactivated.Succeeded);
+        Assert.True((await _repository.FindAsync(user.Id))!.IsActive);
+        Assert.True((await _userManager.FindByIdAsync(user.Id.ToString()))!.IsActive);
+    }
+
+    [Fact]
+    public async Task SetActiveAsync_WhenTheUserDoesNotExist_ReturnsNotFound()
+    {
+        var outcome = await _repository.SetActiveAsync(Guid.NewGuid(), isActive: false);
+
+        Assert.False(outcome.Succeeded);
+        Assert.True(outcome.NotFound);
+    }
+
     private async Task<Department> AddDepartmentAsync(string name, string code)
     {
         var department = Department.Create(name, code);
