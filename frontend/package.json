@@ -10,7 +10,8 @@
     "smoke": "node scripts/smoke-auth.mjs",
     "smoke:departments": "node scripts/smoke-departments.mjs",
     "smoke:transactions": "node scripts/smoke-transactions.mjs",
-    "smoke:users": "node scripts/smoke-users.mjs"
+    "smoke:users": "node scripts/smoke-users.mjs",
+    "smoke:roles": "node scripts/smoke-roles.mjs"
   },
   "dependencies": {
     "next": "16.5.1",

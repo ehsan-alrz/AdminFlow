@@ -200,6 +200,23 @@ public class TransactionServiceTests
     }
 
     [Fact]
+    public async Task SetStatus_AsManager_CanApproveSameDepartmentTransaction()
+    {
+        var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create(
+            "Team request", "Body", Guid.NewGuid(), requester.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(transaction.Id, approve: true, requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Approved", result.Value!.Status);
+        Assert.Equal(TransactionStatus.Approved, _repository.Items.Single().Status);
+        Assert.Equal(1, _repository.UpdateCount);
+        Assert.Equal(1, _repository.SaveCount);
+    }
+
+    [Fact]
     public async Task SetStatus_AsManager_CanReviewOwnTransactionFromAnotherDepartment()
     {
         var requester = Request(Roles.DepartmentManager, Guid.NewGuid());
@@ -245,6 +262,34 @@ public class TransactionServiceTests
         Assert.DoesNotContain(result.Value!, row => row.Subject == "Other department");
         Assert.Equal(requester.UserId, _repository.LastFilter!.CreatedByUserId);
         Assert.Equal(requester.DepartmentId, _repository.LastFilter.DepartmentId);
+    }
+
+    [Fact]
+    public async Task GetVisible_AsAuditor_ReturnsEverything()
+    {
+        var requester = Request(Roles.Auditor, departmentId: null);
+        _repository.Seed(Transaction.Create("One", "Body", Guid.NewGuid(), Guid.NewGuid()));
+        _repository.Seed(Transaction.Create("Two", "Body", Guid.NewGuid(), null));
+
+        var result = await _service.GetVisibleAsync(requester);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.Value!.Count);
+        Assert.Null(_repository.LastFilter!.CreatedByUserId);
+        Assert.Null(_repository.LastFilter.DepartmentId);
+    }
+
+    [Fact]
+    public async Task Create_AsAuditor_ReturnsForbidden()
+    {
+        var requester = Request(Roles.Auditor, departmentId: null);
+
+        var result = await _service.CreateAsync(
+            new CreateTransactionRequest("Audit request", "Body"), requester);
+
+        Assert.Equal(TransactionError.Forbidden, result.Error);
+        Assert.Empty(_repository.Items);
+        Assert.Equal(0, _repository.SaveCount);
     }
 
     [Fact]
