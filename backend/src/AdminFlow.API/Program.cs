@@ -61,3 +61,6 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
+
+/// <summary>Exposed so <c>WebApplicationFactory&lt;Program&gt;</c> can boot the real API pipeline.</summary>
+public partial class Program;

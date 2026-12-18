@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AdminFlow.ArchitectureTests/AdminFlow.ArchitectureTests.csproj" />
+    <Project Path="tests/AdminFlow.IntegrationTests/AdminFlow.IntegrationTests.csproj" />
     <Project Path="tests/AdminFlow.UnitTests/AdminFlow.UnitTests.csproj" />
   </Folder>
 </Solution>
