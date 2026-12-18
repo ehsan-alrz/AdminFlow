@@ -50,7 +50,14 @@ export default async function AuditLogsPage() {
           </p>
         </header>
 
-        {entries.length === 0 ? (
+        {entries === null ? (
+          <section
+            data-testid="audit-logs-load-failed"
+            className="rounded-xl bg-white p-6 text-sm text-red-600 shadow"
+          >
+            Could not load the audit log. Refresh to try again.
+          </section>
+        ) : entries.length === 0 ? (
           <section
             data-testid="audit-logs-empty"
             className="rounded-xl bg-white p-6 text-sm text-gray-600 shadow"
