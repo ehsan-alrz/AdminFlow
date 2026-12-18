@@ -10,9 +10,16 @@ public record CurrentUserDto(
     IReadOnlyList<string> Roles,
     IReadOnlyList<string> Permissions);
 
+public enum LogoutResult
+{
+    Succeeded,
+    UserNotFound,
+    StampUpdateFailed
+}
+
 public interface IAuthService
 {
     Task<CurrentUserDto?> LoginAsync(LoginRequest request, CancellationToken ct = default);
-    Task LogoutAsync();
+    Task<LogoutResult> LogoutAsync(Guid userId, CancellationToken ct = default);
     Task<CurrentUserDto?> GetCurrentUserAsync(Guid userId, CancellationToken ct = default);
 }

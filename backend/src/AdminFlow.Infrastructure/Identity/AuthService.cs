@@ -21,7 +21,27 @@ public class AuthService(
         return await BuildDtoAsync(user);
     }
 
-    public Task LogoutAsync() => signInManager.SignOutAsync();
+    /// <summary>
+    /// Revokes every session for the account: Identity's security stamp is per user, so
+    /// rotating it invalidates other devices before the current cookie is cleared.
+    /// </summary>
+    public async Task<LogoutResult> LogoutAsync(Guid userId, CancellationToken ct = default)
+    {
+        var user = await userManager.FindByIdAsync(userId.ToString());
+        if (user is null || !user.IsActive)
+        {
+            return LogoutResult.UserNotFound;
+        }
+
+        var stampResult = await userManager.UpdateSecurityStampAsync(user);
+        if (!stampResult.Succeeded)
+        {
+            return LogoutResult.StampUpdateFailed;
+        }
+
+        await signInManager.SignOutAsync();
+        return LogoutResult.Succeeded;
+    }
 
     public async Task<CurrentUserDto?> GetCurrentUserAsync(Guid userId, CancellationToken ct = default)
     {

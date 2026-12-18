@@ -74,6 +74,31 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
 
     public Task<HttpClient> LoginAsAdminAsync() => LoginAsync(AdminEmail, AdminPassword);
 
+    /// <summary>Logs in and returns the issued auth cookie for replay assertions.</summary>
+    public async Task<(HttpClient Client, string Cookie)> LoginWithCookieAsync(
+        string email, string password)
+    {
+        var client = CreateHttpsClient();
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/login", new { email, password });
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+
+        var cookie = response.Headers
+            .GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("adminflow.auth=", StringComparison.Ordinal))
+            .Split(';')[0];
+
+        return (client, cookie);
+    }
+
+    /// <summary>Sends a previously issued auth cookie without a cookie container.</summary>
+    public HttpClient CreateHttpsClientWithCookie(string cookie)
+    {
+        var client = CreateHttpsClient();
+        client.DefaultRequestHeaders.Add("Cookie", cookie);
+        return client;
+    }
+
     public async Task<HttpClient> CreateClientAsAsync(string role, Guid? departmentId = null)
     {
         var (_, email, password) = await CreateUserAsync(role, departmentId);

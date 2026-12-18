@@ -57,13 +57,42 @@ if (email && password) {
     const logout = await fetch(`${app}/api/auth/logout`, { method: "POST", headers: { cookie } });
     check("logout succeeds", logout.status === 204, `status=${logout.status}`);
 
+    const replayMe = await fetch(`${app}/api/auth/me`, {
+      headers: { cookie },
+      redirect: "manual",
+    });
+    check(
+      "pre-logout cookie is rejected after logout",
+      replayMe.status === 401,
+      `status=${replayMe.status}`,
+    );
+
     const loginPage = await fetch(`${app}/login`, { headers: { cookie }, redirect: "manual" });
     check(
-      "authenticated /login redirects home",
-      [302, 303, 307, 308].includes(loginPage.status) &&
-        (loginPage.headers.get("location") ?? "").endsWith("/"),
-      `status=${loginPage.status}`,
+      "pre-logout cookie no longer redirects /login",
+      loginPage.status === 200,
+      `status=${loginPage.status} location=${loginPage.headers.get("location") ?? "-"}`,
     );
+
+    const relogin = await fetch(`${app}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const reloginCookie = (relogin.headers.getSetCookie?.() ?? [])
+      .find((c) => c.startsWith("adminflow.auth="));
+    check(
+      "fresh login after logout succeeds",
+      relogin.ok && Boolean(reloginCookie),
+      `status=${relogin.status}`,
+    );
+
+    if (reloginCookie) {
+      const freshMe = await fetch(`${app}/api/auth/me`, {
+        headers: { cookie: reloginCookie.split(";")[0] },
+      });
+      check("fresh session is accepted", freshMe.status === 200, `status=${freshMe.status}`);
+    }
   }
 }
 

@@ -19,10 +19,24 @@ public class AuthController(IAuthService authService) : ControllerBase
 
     [HttpPost("logout")]
     [Authorize]
-    public async Task<IActionResult> Logout()
+    public async Task<IActionResult> Logout(CancellationToken ct)
     {
-        await authService.LogoutAsync();
-        return NoContent();
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(claim, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        var result = await authService.LogoutAsync(userId, ct);
+
+        return result switch
+        {
+            LogoutResult.Succeeded => NoContent(),
+            LogoutResult.UserNotFound => Unauthorized(),
+            _ => StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { message = "Sign-out could not revoke the session. Please try again." })
+        };
     }
 
     [HttpGet("me")]
