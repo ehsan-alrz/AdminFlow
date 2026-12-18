@@ -9,6 +9,7 @@ public sealed class AuthorizationTests
     [Theory]
     [InlineData("/api/auth/me")]
     [InlineData("/api/users")]
+    [InlineData("/api/transactions")]
     [InlineData("/api/departments")]
     [InlineData("/api/audit-logs")]
     public async Task Anonymous_requests_to_protected_endpoints_return_401(string path)
@@ -57,6 +58,8 @@ public sealed class AuthorizationTests
         var (targetUserId, _, _) = await app.CreateUserAsync(Roles.Auditor);
         using var employee = await app.CreateClientAsAsync(Roles.Employee, departmentId);
         using var admin = await app.LoginAsAdminAsync();
+        var adminId = await app.GetUserIdAsync(AdminFlowApiFactory.AdminEmail);
+        var transactionId = await app.SeedTransactionAsync(adminId);
 
         var attempts = new (string Label, Func<Task<HttpResponseMessage>> Send)[]
         {
@@ -79,6 +82,8 @@ public sealed class AuthorizationTests
                 new { name = "Blocked Department", code = "BLK" })),
             ("POST /api/departments/{id}/activate", () => employee.PostAsync($"/api/departments/{departmentId}/activate", null)),
             ("POST /api/departments/{id}/deactivate", () => employee.PostAsync($"/api/departments/{departmentId}/deactivate", null)),
+            ("POST /api/transactions/{id}/approve", () => employee.PostAsync($"/api/transactions/{transactionId}/approve", null)),
+            ("POST /api/transactions/{id}/reject", () => employee.PostAsync($"/api/transactions/{transactionId}/reject", null)),
             ("GET /api/audit-logs", () => employee.GetAsync("/api/audit-logs")),
         };
 
@@ -113,14 +118,19 @@ public sealed class AuthorizationTests
     }
 
     [Fact]
-    public async Task Auditor_can_read_audit_logs_but_cannot_manage_users_or_departments()
+    public async Task Auditor_can_read_audit_logs_and_transactions_but_cannot_manage_or_approve()
     {
         using var app = new AdminFlowApiFactory();
         await app.SeedAsync();
+        var adminId = await app.GetUserIdAsync(AdminFlowApiFactory.AdminEmail);
+        var transactionId = await app.SeedTransactionAsync(adminId);
         using var auditor = await app.CreateClientAsAsync(Roles.Auditor);
 
         using var audit = await auditor.GetAsync("/api/audit-logs");
         Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+
+        using var transactions = await auditor.GetAsync("/api/transactions");
+        Assert.Equal(HttpStatusCode.OK, transactions.StatusCode);
 
         using var users = await auditor.GetAsync("/api/users");
         Assert.Equal(HttpStatusCode.Forbidden, users.StatusCode);
@@ -138,5 +148,40 @@ public sealed class AuthorizationTests
         using var createDepartment = await auditor.PostAsJsonAsync("/api/departments",
             new { name = "Unauthorized Department", code = "UNAUTH" });
         Assert.Equal(HttpStatusCode.Forbidden, createDepartment.StatusCode);
+
+        using var createTransaction = await auditor.PostAsJsonAsync("/api/transactions",
+            new { subject = "Unauthorized transaction", body = "Auditors cannot create transactions." });
+        Assert.Equal(HttpStatusCode.Forbidden, createTransaction.StatusCode);
+
+        using var approve = await auditor.PostAsync($"/api/transactions/{transactionId}/approve", null);
+        Assert.Equal(HttpStatusCode.Forbidden, approve.StatusCode);
+
+        using var reject = await auditor.PostAsync($"/api/transactions/{transactionId}/reject", null);
+        Assert.Equal(HttpStatusCode.Forbidden, reject.StatusCode);
+    }
+
+    [Fact]
+    public async Task Authenticated_user_without_a_role_is_forbidden_from_protected_endpoints()
+    {
+        using var app = new AdminFlowApiFactory();
+        await app.SeedAsync();
+        var (_, email, password) = await app.CreateUserAsync(role: null);
+        using var roleless = await app.LoginAsync(email, password);
+
+        using var me = await roleless.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+
+        var protectedPaths = new[] { "/api/users", "/api/transactions", "/api/audit-logs" };
+        foreach (var path in protectedPaths)
+        {
+            using var response = await roleless.GetAsync(path);
+            Assert.True(
+                response.StatusCode == HttpStatusCode.Forbidden,
+                $"GET {path} returned {(int)response.StatusCode} {response.StatusCode}.");
+        }
+
+        using var createTransaction = await roleless.PostAsJsonAsync("/api/transactions",
+            new { subject = "Unauthorized transaction", body = "Roleless users cannot create transactions." });
+        Assert.Equal(HttpStatusCode.Forbidden, createTransaction.StatusCode);
     }
 }

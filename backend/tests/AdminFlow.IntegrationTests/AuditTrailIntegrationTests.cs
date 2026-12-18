@@ -63,7 +63,7 @@ public sealed class AuditTrailIntegrationTests
             raw.Contains(targetPassword, StringComparison.Ordinal),
             "Audit log responses must never contain user passwords.");
 
-        var expected = new (string Action, string EntityType, Guid EntityId)[]
+        var expected = new HashSet<(string Action, string EntityType, Guid EntityId)>
         {
             (AuditActions.TransactionApproved, AuditEntityTypes.Transaction, transactionId),
             (AuditActions.TransactionCreated, AuditEntityTypes.Transaction, transactionId),
@@ -73,17 +73,23 @@ public sealed class AuditTrailIntegrationTests
             (AuditActions.DepartmentCreated, AuditEntityTypes.Department, departmentId),
         };
 
-        Assert.Equal(expected.Length, entries.Length);
+        Assert.Equal(expected.Count, entries.Length);
 
+        // Newest-first means timestamps are non-increasing. Entries recorded within the
+        // same clock tick may come back in any order (the production tie-break is by id),
+        // so the multiset of entries is checked independently of those ties.
+        var seen = new HashSet<(string Action, string EntityType, Guid EntityId)>();
         var previousTimestamp = DateTime.MaxValue;
-        for (var index = 0; index < expected.Length; index++)
+        foreach (var entry in entries)
         {
-            var entry = entries[index];
-            var (action, entityType, entityId) = expected[index];
+            AssertEntryShape(entry);
+            var action = entry.GetProperty("action").GetString() ?? string.Empty;
+            var entityType = entry.GetProperty("entityType").GetString() ?? string.Empty;
+            var entityId = entry.GetProperty("entityId").GetGuid();
+            var key = (action, entityType, entityId);
 
-            Assert.Equal(action, entry.GetProperty("action").GetString());
-            Assert.Equal(entityType, entry.GetProperty("entityType").GetString());
-            Assert.Equal(entityId, entry.GetProperty("entityId").GetGuid());
+            Assert.True(expected.Contains(key), $"Unexpected audit entry {action} {entityType} {entityId}.");
+            Assert.True(seen.Add(key), $"Duplicate audit entry {action} {entityType} {entityId}.");
             Assert.Equal(adminId, entry.GetProperty("actorUserId").GetGuid());
             Assert.Equal(AdminFlowApiFactory.AdminEmail, entry.GetProperty("actorEmail").GetString());
             Assert.False(string.IsNullOrWhiteSpace(entry.GetProperty("summary").GetString()));
@@ -99,6 +105,8 @@ public sealed class AuditTrailIntegrationTests
                 "Audit entries must be ordered newest first.");
             previousTimestamp = occurredAt;
         }
+
+        Assert.Equal(expected.Count, seen.Count);
     }
 
     [Fact]
@@ -190,9 +198,36 @@ public sealed class AuditTrailIntegrationTests
 
         var (raw, entries) = await GetAuditLogsAsync(admin);
         var entry = Assert.Single(entries);
+        AssertEntryShape(entry);
         Assert.Equal(AuditActions.UserCreated, entry.GetProperty("action").GetString());
         Assert.False(raw.Contains(password, StringComparison.Ordinal));
         Assert.False(raw.Contains("password", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] ExpectedEntryProperties =
+    [
+        "id",
+        "occurredAtUtc",
+        "actorUserId",
+        "actorEmail",
+        "action",
+        "entityType",
+        "entityId",
+        "summary"
+    ];
+
+    private static void AssertEntryShape(JsonElement entry)
+    {
+        var actual = entry
+            .EnumerateObject()
+            .Select(property => property.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        var expected = ExpectedEntryProperties
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(expected, actual);
     }
 
     private static async Task<Guid> ReadIdAsync(HttpResponseMessage response) =>

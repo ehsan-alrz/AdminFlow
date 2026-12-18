@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -25,6 +26,7 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
     public const string DefaultUserPassword = "UserPassw0rd!";
 
     private readonly string _databaseName = $"AdminFlowIntegration-{Guid.NewGuid():N}";
+    private readonly InMemoryDatabaseRoot _root = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -38,7 +40,7 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
             services.AddDbContext<AppDbContext>(options =>
-                options.UseInMemoryDatabase(_databaseName));
+                options.UseInMemoryDatabase(_databaseName, _root));
         });
     }
 
@@ -79,12 +81,13 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
     }
 
     public async Task<(Guid Id, string Email, string Password)> CreateUserAsync(
-        string role,
+        string? role,
         Guid? departmentId = null,
         string? email = null,
         string? password = null)
     {
-        var userEmail = email ?? $"{role.ToLowerInvariant()}-{Guid.NewGuid():N}@integration.test";
+        var rolePrefix = role?.ToLowerInvariant() ?? "roleless";
+        var userEmail = email ?? $"{rolePrefix}-{Guid.NewGuid():N}@integration.test";
         var userPassword = password ?? DefaultUserPassword;
 
         using var scope = Services.CreateScope();
@@ -96,7 +99,7 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
             UserName = userEmail,
             Email = userEmail,
             EmailConfirmed = true,
-            FullName = $"{role} User",
+            FullName = $"{role ?? "Roleless"} User",
             IsActive = true,
             DepartmentId = departmentId
         };
@@ -106,10 +109,13 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
             created.Succeeded,
             string.Join("; ", created.Errors.Select(error => error.Description)));
 
-        var roleAssigned = await userManager.AddToRoleAsync(user, role);
-        Assert.True(
-            roleAssigned.Succeeded,
-            string.Join("; ", roleAssigned.Errors.Select(error => error.Description)));
+        if (role is not null)
+        {
+            var roleAssigned = await userManager.AddToRoleAsync(user, role);
+            Assert.True(
+                roleAssigned.Succeeded,
+                string.Join("; ", roleAssigned.Errors.Select(error => error.Description)));
+        }
 
         return (user.Id, userEmail, userPassword);
     }
@@ -131,5 +137,19 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
         db.Departments.Add(department);
         await db.SaveChangesAsync();
         return department.Id;
+    }
+
+    public async Task<Guid> SeedTransactionAsync(
+        Guid createdByUserId,
+        Guid? departmentId = null,
+        string subject = "Seeded transaction")
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var transaction = Domain.Transactions.Transaction.Create(
+            subject, "Seeded through the test factory.", createdByUserId, departmentId);
+        db.Transactions.Add(transaction);
+        await db.SaveChangesAsync();
+        return transaction.Id;
     }
 }
