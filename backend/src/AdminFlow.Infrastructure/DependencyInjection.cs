@@ -1,4 +1,5 @@
 ﻿using System.Security.Claims;
+using AdminFlow.Application.Auditing;
 using AdminFlow.Application.Auth;
 using AdminFlow.Application.Departments;
 using AdminFlow.Application.Transactions;
@@ -77,6 +78,9 @@ public static class DependencyInjection
                 };
             });
 
+        services.AddScoped<IAuditRepository, AuditEntryRepository>();
+        services.AddScoped<IAuditWriter, AuditWriter>();
+        services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IDepartmentRepository, DepartmentRepository>();
         services.AddScoped<IDepartmentService, DepartmentService>();

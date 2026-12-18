@@ -1,3 +1,6 @@
+using System.Security.Claims;
+using AdminFlow.Application.Auditing;
+using AdminFlow.Application.Auth;
 using AdminFlow.Application.Departments;
 using AdminFlow.Domain.Authorization;
 using AdminFlow.API.Authorization;
@@ -9,7 +12,9 @@ namespace AdminFlow.API.Controllers;
 [ApiController]
 [Route("api/departments")]
 [Authorize]
-public class DepartmentsController(IDepartmentService departmentService) : ControllerBase
+public class DepartmentsController(
+    IDepartmentService departmentService,
+    IAuthService authService) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> GetAll(CancellationToken ct) =>
@@ -26,7 +31,13 @@ public class DepartmentsController(IDepartmentService departmentService) : Contr
     [RequirePermission(Permissions.DepartmentsManage)]
     public async Task<IActionResult> Create(CreateDepartmentRequest request, CancellationToken ct)
     {
-        var result = await departmentService.CreateAsync(request, ct);
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await departmentService.CreateAsync(request, actor, ct);
         return result.Succeeded
             ? CreatedAtAction(nameof(GetById), new { id = result.Value!.Id }, result.Value)
             : ToResponse(result);
@@ -36,7 +47,13 @@ public class DepartmentsController(IDepartmentService departmentService) : Contr
     [RequirePermission(Permissions.DepartmentsManage)]
     public async Task<IActionResult> Update(Guid id, UpdateDepartmentRequest request, CancellationToken ct)
     {
-        var result = await departmentService.UpdateAsync(id, request, ct);
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await departmentService.UpdateAsync(id, request, actor, ct);
         return ToResponse(result);
     }
 
@@ -52,8 +69,26 @@ public class DepartmentsController(IDepartmentService departmentService) : Contr
 
     private async Task<IActionResult> SetActive(Guid id, bool isActive, CancellationToken ct)
     {
-        var result = await departmentService.SetActiveAsync(id, isActive, ct);
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await departmentService.SetActiveAsync(id, isActive, actor, ct);
         return ToResponse(result);
+    }
+
+    private async Task<AuditActor?> ResolveActorAsync(CancellationToken ct)
+    {
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(claim, out var userId))
+        {
+            return null;
+        }
+
+        var user = await authService.GetCurrentUserAsync(userId, ct);
+        return user is null ? null : new AuditActor(user.Id, user.Email);
     }
 
     private IActionResult ToResponse(DepartmentResult<DepartmentDto> result) =>

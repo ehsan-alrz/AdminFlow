@@ -36,7 +36,8 @@ public record TransactionFilter(Guid? CreatedByUserId, Guid? DepartmentId);
 public record TransactionRequester(
     Guid UserId,
     Guid? DepartmentId,
-    IReadOnlyCollection<string> Roles);
+    IReadOnlyCollection<string> Roles,
+    string Email);
 
 public enum TransactionError
 {

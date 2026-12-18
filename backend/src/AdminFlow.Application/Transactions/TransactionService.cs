@@ -1,9 +1,13 @@
+using AdminFlow.Application.Auditing;
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Authorization;
 using AdminFlow.Domain.Transactions;
 
 namespace AdminFlow.Application.Transactions;
 
-public sealed class TransactionService(ITransactionRepository repository) : ITransactionService
+public sealed class TransactionService(
+    ITransactionRepository repository,
+    IAuditWriter audit) : ITransactionService
 {
     public async Task<TransactionResult<TransactionDto>> CreateAsync(
         CreateTransactionRequest request,
@@ -38,6 +42,13 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
 
         repository.Add(transaction);
         await repository.SaveChangesAsync(ct);
+        await audit.RecordAsync(
+            new AuditActor(requester.UserId, requester.Email),
+            AuditActions.TransactionCreated,
+            AuditEntityTypes.Transaction,
+            transaction.Id,
+            $"Created transaction '{transaction.Subject}'.",
+            ct);
 
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }
@@ -90,6 +101,14 @@ public sealed class TransactionService(ITransactionRepository repository) : ITra
         {
             return TransactionResult<TransactionDto>.Fail(TransactionError.Conflict, ex.Message);
         }
+
+        await audit.RecordAsync(
+            new AuditActor(requester.UserId, requester.Email),
+            approve ? AuditActions.TransactionApproved : AuditActions.TransactionRejected,
+            AuditEntityTypes.Transaction,
+            transaction.Id,
+            $"{(approve ? "Approved" : "Rejected")} transaction '{transaction.Subject}'.",
+            ct);
 
         return TransactionResult<TransactionDto>.Ok(Map(transaction));
     }

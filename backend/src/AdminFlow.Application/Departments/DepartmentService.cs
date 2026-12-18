@@ -1,8 +1,13 @@
+using AdminFlow.Application.Auditing;
+using AdminFlow.Application.Departments;
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Departments;
 
 namespace AdminFlow.Application.Departments;
 
-public sealed class DepartmentService(IDepartmentRepository repository) : IDepartmentService
+public sealed class DepartmentService(
+    IDepartmentRepository repository,
+    IAuditWriter audit) : IDepartmentService
 {
     public async Task<IReadOnlyList<DepartmentDto>> GetAllAsync(CancellationToken ct = default)
     {
@@ -19,7 +24,7 @@ public sealed class DepartmentService(IDepartmentRepository repository) : IDepar
     }
 
     public async Task<DepartmentResult<DepartmentDto>> CreateAsync(
-        CreateDepartmentRequest request, CancellationToken ct = default)
+        CreateDepartmentRequest request, AuditActor actor, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Code))
         {
@@ -45,12 +50,19 @@ public sealed class DepartmentService(IDepartmentRepository repository) : IDepar
 
         repository.Add(department);
         await repository.SaveChangesAsync(ct);
+        await audit.RecordAsync(
+            actor,
+            AuditActions.DepartmentCreated,
+            AuditEntityTypes.Department,
+            department.Id,
+            $"Created department '{department.Name}' ({department.Code}).",
+            ct);
 
         return DepartmentResult<DepartmentDto>.Ok(Map(department));
     }
 
     public async Task<DepartmentResult<DepartmentDto>> UpdateAsync(
-        Guid id, UpdateDepartmentRequest request, CancellationToken ct = default)
+        Guid id, UpdateDepartmentRequest request, AuditActor actor, CancellationToken ct = default)
     {
         var department = await repository.FindAsync(id, ct);
         if (department is null)
@@ -80,12 +92,19 @@ public sealed class DepartmentService(IDepartmentRepository repository) : IDepar
         }
 
         await repository.SaveChangesAsync(ct);
+        await audit.RecordAsync(
+            actor,
+            AuditActions.DepartmentUpdated,
+            AuditEntityTypes.Department,
+            department.Id,
+            $"Updated department '{department.Name}' ({department.Code}).",
+            ct);
 
         return DepartmentResult<DepartmentDto>.Ok(Map(department));
     }
 
     public async Task<DepartmentResult<DepartmentDto>> SetActiveAsync(
-        Guid id, bool isActive, CancellationToken ct = default)
+        Guid id, bool isActive, AuditActor actor, CancellationToken ct = default)
     {
         var department = await repository.FindAsync(id, ct);
         if (department is null)
@@ -103,6 +122,13 @@ public sealed class DepartmentService(IDepartmentRepository repository) : IDepar
         }
 
         await repository.SaveChangesAsync(ct);
+        await audit.RecordAsync(
+            actor,
+            isActive ? AuditActions.DepartmentActivated : AuditActions.DepartmentDeactivated,
+            AuditEntityTypes.Department,
+            department.Id,
+            $"{(isActive ? "Activated" : "Deactivated")} department '{department.Name}' ({department.Code}).",
+            ct);
 
         return DepartmentResult<DepartmentDto>.Ok(Map(department));
     }

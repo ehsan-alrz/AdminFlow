@@ -12,7 +12,8 @@
     "smoke:transactions": "node scripts/smoke-transactions.mjs",
     "smoke:users": "node scripts/smoke-users.mjs",
     "smoke:user-lifecycle": "node scripts/smoke-user-lifecycle.mjs",
-    "smoke:roles": "node scripts/smoke-roles.mjs"
+    "smoke:roles": "node scripts/smoke-roles.mjs",
+    "smoke:audit-logs": "node scripts/smoke-audit-logs.mjs"
   },
   "dependencies": {
     "next": "16.5.1",

@@ -1,3 +1,5 @@
+using AdminFlow.Application.Auditing;
+
 namespace AdminFlow.Application.Departments;
 
 public interface IDepartmentService
@@ -7,11 +9,11 @@ public interface IDepartmentService
     Task<DepartmentResult<DepartmentDto>> GetByIdAsync(Guid id, CancellationToken ct = default);
 
     Task<DepartmentResult<DepartmentDto>> CreateAsync(
-        CreateDepartmentRequest request, CancellationToken ct = default);
+        CreateDepartmentRequest request, AuditActor actor, CancellationToken ct = default);
 
     Task<DepartmentResult<DepartmentDto>> UpdateAsync(
-        Guid id, UpdateDepartmentRequest request, CancellationToken ct = default);
+        Guid id, UpdateDepartmentRequest request, AuditActor actor, CancellationToken ct = default);
 
     Task<DepartmentResult<DepartmentDto>> SetActiveAsync(
-        Guid id, bool isActive, CancellationToken ct = default);
+        Guid id, bool isActive, AuditActor actor, CancellationToken ct = default);
 }

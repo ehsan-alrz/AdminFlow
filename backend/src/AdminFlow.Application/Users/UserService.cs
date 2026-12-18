@@ -1,17 +1,20 @@
+using AdminFlow.Application.Auditing;
 using AdminFlow.Application.Departments;
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Authorization;
 
 namespace AdminFlow.Application.Users;
 
 public sealed class UserService(
     IUserRepository users,
-    IDepartmentRepository departments) : IUserService
+    IDepartmentRepository departments,
+    IAuditWriter audit) : IUserService
 {
     public Task<IReadOnlyList<UserSummaryDto>> ListAsync(CancellationToken ct = default) =>
         users.ListAsync(ct);
 
     public async Task<UserResult<UserSummaryDto>> CreateAsync(
-        CreateUserRequest request, CancellationToken ct = default)
+        CreateUserRequest request, AuditActor actor, CancellationToken ct = default)
     {
         var email = request.Email?.Trim() ?? string.Empty;
         var fullName = request.FullName?.Trim() ?? string.Empty;
@@ -61,12 +64,20 @@ public sealed class UserService(
                 UserError.Validation, outcome.Errors.ToArray());
         }
 
+        await audit.RecordAsync(
+            actor,
+            AuditActions.UserCreated,
+            AuditEntityTypes.User,
+            outcome.Id,
+            $"Created user '{email}' with role {request.Role}.",
+            ct);
+
         return UserResult<UserSummaryDto>.Ok(new UserSummaryDto(
             outcome.Id, email, fullName, request.Role, request.DepartmentId, departmentName));
     }
 
     public async Task<UserResult<UserSummaryDto>> UpdateAsync(
-        Guid id, UpdateUserRequest request, CancellationToken ct = default)
+        Guid id, UpdateUserRequest request, AuditActor actor, CancellationToken ct = default)
     {
         var existing = await users.FindAsync(id, ct);
 
@@ -108,6 +119,17 @@ public sealed class UserService(
             return Validation(outcome.Errors.ToArray());
         }
 
+        var summary = $"Updated user '{existing.Email}' to '{fullName}' with role {request.Role}" +
+                      (departmentName is null ? "." : $" in department '{departmentName}'.");
+
+        await audit.RecordAsync(
+            actor,
+            AuditActions.UserUpdated,
+            AuditEntityTypes.User,
+            id,
+            summary,
+            ct);
+
         return UserResult<UserSummaryDto>.Ok(new UserSummaryDto(
             id,
             existing.Email,
@@ -119,9 +141,9 @@ public sealed class UserService(
     }
 
     public async Task<UserResult<UserSummaryDto>> SetActiveAsync(
-        Guid id, bool isActive, Guid requesterId, CancellationToken ct = default)
+        Guid id, bool isActive, AuditActor actor, CancellationToken ct = default)
     {
-        if (!isActive && id == requesterId)
+        if (!isActive && id == actor.UserId)
         {
             return UserResult<UserSummaryDto>.Fail(
                 UserError.Conflict, "You cannot deactivate your own account.");
@@ -145,6 +167,14 @@ public sealed class UserService(
         {
             return Validation(outcome.Errors.ToArray());
         }
+
+        await audit.RecordAsync(
+            actor,
+            isActive ? AuditActions.UserActivated : AuditActions.UserDeactivated,
+            AuditEntityTypes.User,
+            id,
+            $"{(isActive ? "Activated" : "Deactivated")} user '{existing.Email}'.",
+            ct);
 
         return UserResult<UserSummaryDto>.Ok(existing with { IsActive = isActive });
     }

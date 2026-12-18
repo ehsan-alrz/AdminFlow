@@ -116,7 +116,9 @@ public class TransactionsController(
 
         var user = await authService.GetCurrentUserAsync(userId, ct);
 
-        return user is null ? null : new TransactionRequester(user.Id, user.DepartmentId, user.Roles);
+        return user is null
+            ? null
+            : new TransactionRequester(user.Id, user.DepartmentId, user.Roles, user.Email);
     }
 
     private ObjectResult ForbiddenResponse(IReadOnlyList<string> messages) =>

@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using AdminFlow.API.Authorization;
+using AdminFlow.Application.Auditing;
+using AdminFlow.Application.Auth;
 using AdminFlow.Application.Users;
 using AdminFlow.Domain.Authorization;
 using Microsoft.AspNetCore.Authorization;
@@ -10,7 +12,9 @@ namespace AdminFlow.API.Controllers;
 [ApiController]
 [Route("api/users")]
 [Authorize]
-public class UsersController(IUserService userService) : ControllerBase
+public class UsersController(
+    IUserService userService,
+    IAuthService authService) : ControllerBase
 {
     [HttpGet]
     [RequirePermission(Permissions.UsersManage)]
@@ -21,7 +25,13 @@ public class UsersController(IUserService userService) : ControllerBase
     [RequirePermission(Permissions.UsersManage)]
     public async Task<IActionResult> Create(CreateUserRequest request, CancellationToken ct)
     {
-        var result = await userService.CreateAsync(request, ct);
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await userService.CreateAsync(request, actor, ct);
 
         return result.Error switch
         {
@@ -37,7 +47,13 @@ public class UsersController(IUserService userService) : ControllerBase
     public async Task<IActionResult> Update(
         Guid id, UpdateUserRequest request, CancellationToken ct)
     {
-        var result = await userService.UpdateAsync(id, request, ct);
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await userService.UpdateAsync(id, request, actor, ct);
         return ToResponse(result);
     }
 
@@ -53,13 +69,26 @@ public class UsersController(IUserService userService) : ControllerBase
 
     private async Task<IActionResult> SetActiveAsync(Guid id, bool isActive, CancellationToken ct)
     {
-        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var requesterId))
+        var actor = await ResolveActorAsync(ct);
+        if (actor is null)
         {
             return Unauthorized();
         }
 
-        var result = await userService.SetActiveAsync(id, isActive, requesterId, ct);
+        var result = await userService.SetActiveAsync(id, isActive, actor, ct);
         return ToResponse(result);
+    }
+
+    private async Task<AuditActor?> ResolveActorAsync(CancellationToken ct)
+    {
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(claim, out var userId))
+        {
+            return null;
+        }
+
+        var user = await authService.GetCurrentUserAsync(userId, ct);
+        return user is null ? null : new AuditActor(user.Id, user.Email);
     }
 
     private IActionResult ToResponse(UserResult<UserSummaryDto> result) =>

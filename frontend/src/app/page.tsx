@@ -37,6 +37,11 @@ export default async function Home() {
                 Users
               </Link>
             )}
+            {user.permissions.includes("auditlogs.read") && (
+              <Link href="/audit-logs" className="text-sm text-blue-600 hover:underline">
+                Audit logs
+              </Link>
+            )}
             <Link href="/departments" className="text-sm text-blue-600 hover:underline">
               Departments
             </Link>

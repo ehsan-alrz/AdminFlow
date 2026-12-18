@@ -1,5 +1,7 @@
+using AdminFlow.Application.Auditing;
 using AdminFlow.Application.Departments;
 using AdminFlow.Application.Users;
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Authorization;
 using AdminFlow.Domain.Departments;
 
@@ -9,12 +11,24 @@ public class UserServiceTests
 {
     private readonly FakeUserRepository _users = new();
     private readonly FakeDepartmentRepository _departments = new();
+    private readonly FakeAuditWriter _audit = new();
+    private readonly AuditActor _actor = new(Guid.NewGuid(), "admin@example.com");
     private readonly UserService _service;
 
     public UserServiceTests()
     {
-        _service = new UserService(_users, _departments);
+        _service = new UserService(_users, _departments, _audit);
     }
+
+    private Task<UserResult<UserSummaryDto>> CreateAsync(CreateUserRequest request) =>
+        _service.CreateAsync(request, _actor);
+
+    private Task<UserResult<UserSummaryDto>> UpdateAsync(Guid id, UpdateUserRequest request) =>
+        _service.UpdateAsync(id, request, _actor);
+
+    private Task<UserResult<UserSummaryDto>> SetActiveAsync(
+        Guid id, bool isActive, AuditActor? actor = null) =>
+        _service.SetActiveAsync(id, isActive, actor ?? _actor);
 
     [Fact]
     public async Task List_ReturnsTheRepositoryUsers()
@@ -35,7 +49,7 @@ public class UserServiceTests
     {
         var department = _departments.Seed("Finance", "FIN");
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "  ada@example.com ", " Ada Lovelace ", "Passw0rd!", Roles.Employee, department.Id));
 
         Assert.True(result.Succeeded);
@@ -51,6 +65,14 @@ public class UserServiceTests
         Assert.Equal("Passw0rd!", created.Password);
         Assert.Equal(Roles.Employee, created.Role);
         Assert.Equal(department.Id, created.DepartmentId);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(_actor, audit.Actor);
+        Assert.Equal(AuditActions.UserCreated, audit.Action);
+        Assert.Equal(AuditEntityTypes.User, audit.EntityType);
+        Assert.Equal(result.Value.Id, audit.EntityId);
+        Assert.Equal("Created user 'ada@example.com' with role Employee.", audit.Summary);
+        Assert.DoesNotContain("Passw0rd!", audit.Summary);
     }
 
     [Fact]
@@ -58,7 +80,7 @@ public class UserServiceTests
     {
         var department = _departments.Seed("Finance", "FIN");
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "manager@example.com", "Grace Hopper", "Passw0rd!",
             Roles.DepartmentManager, department.Id));
 
@@ -69,7 +91,7 @@ public class UserServiceTests
     [Fact]
     public async Task Create_SystemAdminWithoutDepartment_Succeeds()
     {
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "root@example.com", "Root", "Passw0rd!", Roles.SystemAdmin, null));
 
         Assert.True(result.Succeeded);
@@ -81,7 +103,7 @@ public class UserServiceTests
     [Fact]
     public async Task Create_WithUnknownRole_ReturnsValidationWithoutCreating()
     {
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "Passw0rd!", "Wizard", null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -94,21 +116,23 @@ public class UserServiceTests
         _users.Seed(new UserSummaryDto(
             Guid.NewGuid(), "ada@example.com", "Ada Lovelace", Roles.Auditor, null, null));
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ADA@example.com", "Ada Again", "Passw0rd!", Roles.Auditor, null));
 
         Assert.Equal(UserError.Conflict, result.Error);
         Assert.Empty(_users.Created);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
     public async Task Create_EmployeeWithoutDepartment_ReturnsValidation()
     {
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "Passw0rd!", Roles.Employee, null));
 
         Assert.Equal(UserError.Validation, result.Error);
         Assert.Empty(_users.Created);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -117,7 +141,7 @@ public class UserServiceTests
         var department = _departments.Seed("Finance", "FIN");
         department.Deactivate();
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "Passw0rd!", Roles.Employee, department.Id));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -127,7 +151,7 @@ public class UserServiceTests
     [Fact]
     public async Task Create_WithUnknownDepartment_ReturnsValidation()
     {
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "Passw0rd!", Roles.Employee, Guid.NewGuid()));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -137,7 +161,7 @@ public class UserServiceTests
     [Fact]
     public async Task Create_WithOverlongFullName_ReturnsValidationWithoutCreating()
     {
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", new string('a', 201), "Passw0rd!", Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -149,7 +173,7 @@ public class UserServiceTests
     {
         var email = $"{new string('a', 250)}@example.com";
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             email, "Ada Lovelace", "Passw0rd!", Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -161,7 +185,7 @@ public class UserServiceTests
     {
         _users.CreateAsConflict = true;
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "Passw0rd!", Roles.Auditor, null));
 
         Assert.Equal(UserError.Conflict, result.Error);
@@ -173,7 +197,7 @@ public class UserServiceTests
         _users.FailCreate = true;
         _users.CreateErrors.Add("Passwords must have at least one non alphanumeric character.");
 
-        var result = await _service.CreateAsync(new CreateUserRequest(
+        var result = await CreateAsync(new CreateUserRequest(
             "ada@example.com", "Ada Lovelace", "password", Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -190,7 +214,7 @@ public class UserServiceTests
             Roles.Employee, oldDepartment.Id, oldDepartment.Name, true);
         _users.Seed(user);
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "  Grace Hopper ", Roles.DepartmentManager, newDepartment.Id));
 
         Assert.True(result.Succeeded);
@@ -207,6 +231,15 @@ public class UserServiceTests
         Assert.Equal("Grace Hopper", update.FullName);
         Assert.Equal(Roles.DepartmentManager, update.Role);
         Assert.Equal(newDepartment.Id, update.DepartmentId);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(_actor, audit.Actor);
+        Assert.Equal(AuditActions.UserUpdated, audit.Action);
+        Assert.Equal(AuditEntityTypes.User, audit.EntityType);
+        Assert.Equal(user.Id, audit.EntityId);
+        Assert.Equal(
+            "Updated user 'ada@example.com' to 'Grace Hopper' with role DepartmentManager in department 'Finance'.",
+            audit.Summary);
     }
 
     [Fact]
@@ -214,7 +247,7 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", Roles.DepartmentManager, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -226,7 +259,7 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", "Wizard", null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -238,7 +271,7 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "   ", Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -250,7 +283,7 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             new string('a', 201), Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -262,11 +295,12 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", Roles.Employee, Guid.NewGuid()));
 
         Assert.Equal(UserError.Validation, result.Error);
         Assert.Empty(_users.Updates);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -276,7 +310,7 @@ public class UserServiceTests
         var department = _departments.Seed("Finance", "FIN");
         department.Deactivate();
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", Roles.DepartmentManager, department.Id));
 
         Assert.Equal(UserError.Validation, result.Error);
@@ -286,11 +320,12 @@ public class UserServiceTests
     [Fact]
     public async Task Update_UnknownUser_ReturnsNotFound()
     {
-        var result = await _service.UpdateAsync(Guid.NewGuid(), new UpdateUserRequest(
+        var result = await UpdateAsync(Guid.NewGuid(), new UpdateUserRequest(
             "Grace Hopper", Roles.Auditor, null));
 
         Assert.Equal(UserError.NotFound, result.Error);
         Assert.Empty(_users.Updates);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -299,10 +334,11 @@ public class UserServiceTests
         var user = SeedUser();
         _users.UpdateAsMissing = true;
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", Roles.Auditor, null));
 
         Assert.Equal(UserError.NotFound, result.Error);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -312,11 +348,12 @@ public class UserServiceTests
         _users.FailUpdate = true;
         _users.UpdateErrors.Add("User update failed.");
 
-        var result = await _service.UpdateAsync(user.Id, new UpdateUserRequest(
+        var result = await UpdateAsync(user.Id, new UpdateUserRequest(
             "Grace Hopper", Roles.Auditor, null));
 
         Assert.Equal(UserError.Validation, result.Error);
         Assert.Contains("update failed", result.Messages[0]);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -324,49 +361,62 @@ public class UserServiceTests
     {
         var user = SeedUser();
 
-        var result = await _service.SetActiveAsync(user.Id, isActive: false, user.Id);
+        var result = await SetActiveAsync(
+            user.Id, isActive: false, _actor with { UserId = user.Id });
 
         Assert.Equal(UserError.Conflict, result.Error);
         Assert.Empty(_users.Activations);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
     public async Task SetActive_UnknownUser_ReturnsNotFound()
     {
-        var result = await _service.SetActiveAsync(
-            Guid.NewGuid(), isActive: false, Guid.NewGuid());
+        var result = await SetActiveAsync(Guid.NewGuid(), isActive: false);
 
         Assert.Equal(UserError.NotFound, result.Error);
-        Assert.Empty(_users.Activations);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
     public async Task SetActive_DeactivateAnotherUser_ReturnsInactiveSummary()
     {
         var user = SeedUser();
-        var requesterId = Guid.NewGuid();
 
-        var result = await _service.SetActiveAsync(user.Id, isActive: false, requesterId);
+        var result = await SetActiveAsync(user.Id, isActive: false);
 
         Assert.True(result.Succeeded);
         Assert.False(result.Value!.IsActive);
         var activation = Assert.Single(_users.Activations);
         Assert.Equal(user.Id, activation.Id);
         Assert.False(activation.IsActive);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(_actor, audit.Actor);
+        Assert.Equal(AuditActions.UserDeactivated, audit.Action);
+        Assert.Equal(AuditEntityTypes.User, audit.EntityType);
+        Assert.Equal(user.Id, audit.EntityId);
+        Assert.Equal("Deactivated user 'ada@example.com'.", audit.Summary);
     }
 
     [Fact]
     public async Task SetActive_ActivateAnotherUser_ReturnsActiveSummary()
     {
         var user = SeedUser(isActive: false);
-        var requesterId = Guid.NewGuid();
 
-        var result = await _service.SetActiveAsync(user.Id, isActive: true, requesterId);
+        var result = await SetActiveAsync(user.Id, isActive: true);
 
         Assert.True(result.Succeeded);
         Assert.True(result.Value!.IsActive);
         var activation = Assert.Single(_users.Activations);
         Assert.True(activation.IsActive);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(_actor, audit.Actor);
+        Assert.Equal(AuditActions.UserActivated, audit.Action);
+        Assert.Equal(AuditEntityTypes.User, audit.EntityType);
+        Assert.Equal(user.Id, audit.EntityId);
+        Assert.Equal("Activated user 'ada@example.com'.", audit.Summary);
     }
 
     [Fact]
@@ -375,9 +425,10 @@ public class UserServiceTests
         var user = SeedUser();
         _users.SetActiveAsMissing = true;
 
-        var result = await _service.SetActiveAsync(user.Id, isActive: false, Guid.NewGuid());
+        var result = await SetActiveAsync(user.Id, isActive: false);
 
         Assert.Equal(UserError.NotFound, result.Error);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -387,10 +438,11 @@ public class UserServiceTests
         _users.FailSetActive = true;
         _users.SetActiveErrors.Add("Activation update failed.");
 
-        var result = await _service.SetActiveAsync(user.Id, isActive: false, Guid.NewGuid());
+        var result = await SetActiveAsync(user.Id, isActive: false);
 
         Assert.Equal(UserError.Validation, result.Error);
         Assert.Contains("Activation update failed", result.Messages[0]);
+        Assert.Empty(_audit.Entries);
     }
 
     private UserSummaryDto SeedUser(bool isActive = true)
@@ -519,6 +571,26 @@ public class UserServiceTests
             return Task.FromResult(UserUpdateOutcome.Ok());
         }
     }
+
+    private sealed class FakeAuditWriter : IAuditWriter
+    {
+        public List<AuditCall> Entries { get; } = [];
+
+        public Task RecordAsync(
+            AuditActor actor,
+            string action,
+            string entityType,
+            Guid entityId,
+            string summary,
+            CancellationToken ct = default)
+        {
+            Entries.Add(new AuditCall(actor, action, entityType, entityId, summary));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed record AuditCall(
+        AuditActor Actor, string Action, string EntityType, Guid EntityId, string Summary);
 
     private sealed class FakeDepartmentRepository : IDepartmentRepository
     {

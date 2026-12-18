@@ -1,5 +1,7 @@
 using System.Text.Json;
+using AdminFlow.Application.Auditing;
 using AdminFlow.Application.Transactions;
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Authorization;
 using AdminFlow.Domain.Common;
 using AdminFlow.Domain.Transactions;
@@ -9,11 +11,12 @@ namespace AdminFlow.UnitTests.Application;
 public class TransactionServiceTests
 {
     private readonly FakeTransactionRepository _repository = new();
+    private readonly FakeAuditWriter _audit = new();
     private readonly TransactionService _service;
 
     public TransactionServiceTests()
     {
-        _service = new TransactionService(_repository);
+        _service = new TransactionService(_repository, _audit);
     }
 
     [Fact]
@@ -32,6 +35,13 @@ public class TransactionServiceTests
         Assert.Equal(requester.UserId, result.Value.CreatedByUserId);
         Assert.Single(_repository.Items);
         Assert.Equal(1, _repository.SaveCount);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(new AuditActor(requester.UserId, requester.Email), audit.Actor);
+        Assert.Equal(AuditActions.TransactionCreated, audit.Action);
+        Assert.Equal(AuditEntityTypes.Transaction, audit.EntityType);
+        Assert.Equal(result.Value.Id, audit.EntityId);
+        Assert.Equal("Created transaction 'Purchase request'.", audit.Summary);
     }
 
     [Fact]
@@ -59,6 +69,7 @@ public class TransactionServiceTests
         Assert.NotEmpty(result.Messages);
         Assert.Empty(_repository.Items);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -72,6 +83,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.Forbidden, result.Error);
         Assert.Empty(_repository.Items);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -85,6 +97,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.Validation, result.Error);
         Assert.Empty(_repository.Items);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -115,6 +128,13 @@ public class TransactionServiceTests
         Assert.Equal(TransactionStatus.Approved, _repository.Items.Single().Status);
         Assert.Equal(1, _repository.UpdateCount);
         Assert.Equal(1, _repository.SaveCount);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(new AuditActor(requester.UserId, requester.Email), audit.Actor);
+        Assert.Equal(AuditActions.TransactionApproved, audit.Action);
+        Assert.Equal(AuditEntityTypes.Transaction, audit.EntityType);
+        Assert.Equal(transaction.Id, audit.EntityId);
+        Assert.Equal("Approved transaction 'Purchase request'.", audit.Summary);
     }
 
     [Fact]
@@ -129,6 +149,13 @@ public class TransactionServiceTests
         Assert.True(result.Succeeded);
         Assert.Equal("Rejected", result.Value!.Status);
         Assert.Equal(TransactionStatus.Rejected, _repository.Items.Single().Status);
+
+        var audit = Assert.Single(_audit.Entries);
+        Assert.Equal(new AuditActor(requester.UserId, requester.Email), audit.Actor);
+        Assert.Equal(AuditActions.TransactionRejected, audit.Action);
+        Assert.Equal(AuditEntityTypes.Transaction, audit.EntityType);
+        Assert.Equal(transaction.Id, audit.EntityId);
+        Assert.Equal("Rejected transaction 'Purchase request'.", audit.Summary);
     }
 
     [Fact]
@@ -144,6 +171,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.Conflict, result.Error);
         Assert.Equal(1, _repository.UpdateCount);
         Assert.Equal(1, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -160,6 +188,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionStatus.Approved, transaction.Status);
         Assert.Equal(0, _repository.UpdateCount);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -174,6 +203,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.NotFound, result.Error);
         Assert.Equal(0, _repository.UpdateCount);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -188,6 +218,7 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.Forbidden, result.Error);
         Assert.Equal(0, _repository.UpdateCount);
         Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
     }
 
     [Fact]
@@ -327,7 +358,7 @@ public class TransactionServiceTests
     [Fact]
     public async Task GetVisible_WithoutReadPermission_ReturnsForbidden()
     {
-        var result = await _service.GetVisibleAsync(new TransactionRequester(Guid.NewGuid(), null, ["Guest"]));
+        var result = await _service.GetVisibleAsync(new TransactionRequester(Guid.NewGuid(), null, ["Guest"], "guest@example.com"));
 
         Assert.Equal(TransactionError.Forbidden, result.Error);
         Assert.Equal(0, _repository.GetCallCount);
@@ -446,7 +477,7 @@ public class TransactionServiceTests
         _repository.Seed(transaction);
 
         var result = await _service.GetByIdAsync(
-            transaction.Id, new TransactionRequester(Guid.NewGuid(), null, ["Guest"]));
+            transaction.Id, new TransactionRequester(Guid.NewGuid(), null, ["Guest"], "guest@example.com"));
 
         Assert.Equal(TransactionError.Forbidden, result.Error);
     }
@@ -477,7 +508,27 @@ public class TransactionServiceTests
             .Invoke(transaction, [value]);
 
     private static TransactionRequester Request(string role, Guid? departmentId) =>
-        new(Guid.NewGuid(), departmentId, [role]);
+        new(Guid.NewGuid(), departmentId, [role], "requester@example.com");
+
+    private sealed class FakeAuditWriter : IAuditWriter
+    {
+        public List<AuditCall> Entries { get; } = [];
+
+        public Task RecordAsync(
+            AuditActor actor,
+            string action,
+            string entityType,
+            Guid entityId,
+            string summary,
+            CancellationToken ct = default)
+        {
+            Entries.Add(new AuditCall(actor, action, entityType, entityId, summary));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed record AuditCall(
+        AuditActor Actor, string Action, string EntityType, Guid EntityId, string Summary);
 
     private sealed class FakeTransactionRepository : ITransactionRepository
     {
