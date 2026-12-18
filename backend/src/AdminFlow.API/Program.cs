@@ -46,7 +46,13 @@ using (var scope = app.Services.CreateScope())
 
 }
 
-app.UseHttpsRedirection();
+// The Next.js dev server proxies /api calls to the plain HTTP endpoint. Redirecting
+// those calls to the HTTPS launch profile breaks browser fetches with CORS/TLS errors,
+// so HTTPS redirection stays off in Development and is enforced outside it.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseAuthentication();
 

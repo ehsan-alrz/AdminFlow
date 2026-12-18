@@ -19,6 +19,13 @@ check(
   `status=${anonHome.status} location=${location}`,
 );
 
+const httpsRedirect = await fetch(`${app}/api/auth/me`, { redirect: "manual" });
+check(
+  "API calls through the Next proxy are not redirected to HTTPS",
+  httpsRedirect.status === 401,
+  `status=${httpsRedirect.status} location=${httpsRedirect.headers.get("location") ?? "-"}`,
+);
+
 const badLogin = await fetch(`${app}/api/auth/login`, {
   method: "POST",
   headers: { "content-type": "application/json" },
