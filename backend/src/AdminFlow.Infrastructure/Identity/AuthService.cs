@@ -25,6 +25,10 @@ public class AuthService(
     /// Revokes every session for the account: Identity's security stamp is per user, so
     /// rotating it invalidates other devices before the current cookie is cleared.
     /// </summary>
+    /// <remarks>
+    /// The cancellation token is not observed because Identity's <c>UserManager</c> APIs do
+    /// not accept one; revocation intentionally completes if the caller disconnects.
+    /// </remarks>
     public async Task<LogoutResult> LogoutAsync(Guid userId, CancellationToken ct = default)
     {
         var user = await userManager.FindByIdAsync(userId.ToString());

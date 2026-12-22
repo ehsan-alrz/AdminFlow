@@ -27,6 +27,12 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
 
     private readonly string _databaseName = $"AdminFlowIntegration-{Guid.NewGuid():N}";
     private readonly InMemoryDatabaseRoot _root = new();
+    private readonly Action<IServiceCollection>? _configureServices;
+
+    public AdminFlowApiFactory(Action<IServiceCollection>? configureServices = null)
+    {
+        _configureServices = configureServices;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -41,6 +47,8 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
             services.AddDbContext<AppDbContext>(options =>
                 options.UseInMemoryDatabase(_databaseName, _root));
+
+            _configureServices?.Invoke(services);
         });
     }
 
@@ -91,7 +99,10 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
         return (client, cookie);
     }
 
-    /// <summary>Sends a previously issued auth cookie without a cookie container.</summary>
+    /// <summary>
+    /// Sends a fixed <c>Cookie</c> header replaying a captured auth cookie; the client
+    /// starts with an empty cookie container.
+    /// </summary>
     public HttpClient CreateHttpsClientWithCookie(string cookie)
     {
         var client = CreateHttpsClient();

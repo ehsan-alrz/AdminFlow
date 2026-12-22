@@ -27,7 +27,23 @@ export async function login(email: string, password: string): Promise<CurrentUse
   return res.json();
 }
 
+export class LogoutError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "LogoutError";
+  }
+}
+
 export async function logout(): Promise<void> {
   const res = await fetch("/api/auth/logout", { method: "POST" });
-  if (!res.ok) throw new Error("Failed to sign out.");
+  if (res.ok) return;
+
+  const payload = (await res.json().catch(() => null)) as { message?: string } | null;
+  throw new LogoutError(
+    payload?.message ?? "Failed to sign out. Please try again.",
+    res.status,
+  );
 }

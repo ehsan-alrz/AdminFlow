@@ -57,6 +57,19 @@ if (email && password) {
     const logout = await fetch(`${app}/api/auth/logout`, { method: "POST", headers: { cookie } });
     check("logout succeeds", logout.status === 204, `status=${logout.status}`);
 
+    const logoutCookie = (logout.headers.getSetCookie?.() ?? []).find((c) =>
+      c.startsWith("adminflow.auth="),
+    );
+    const logoutCookieLower = (logoutCookie ?? "").toLowerCase();
+    check(
+      "logout clears the auth cookie",
+      Boolean(logoutCookie) &&
+        logoutCookie.split(";")[0] === "adminflow.auth=" &&
+        (logoutCookieLower.includes("expires=thu, 01 jan 1970") ||
+          logoutCookieLower.includes("max-age=0")),
+      `set-cookie=${logoutCookie ?? "-"}`,
+    );
+
     const replayMe = await fetch(`${app}/api/auth/me`, {
       headers: { cookie },
       redirect: "manual",
