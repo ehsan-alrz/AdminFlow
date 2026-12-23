@@ -10,9 +10,9 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace AdminFlow.UnitTests.Infrastructure;
 
 /// <summary>
-/// Task #12's filters and paging must run in the database, not in memory. SQLite exercises the
-/// real relational execution path and records command order; the SQL Server model checks the
-/// production SQL shape (LOWER predicates and OFFSET/FETCH paging).
+/// Task #14's normalized filters and paging must run in the database, not in memory. SQLite
+/// exercises the real relational execution path and records command order; the SQL Server query
+/// checks the production SQL shape (normalized equality predicates and OFFSET/FETCH paging).
 /// </summary>
 public sealed class AuditEntryQueryTranslationTests
 {
@@ -47,40 +47,73 @@ public sealed class AuditEntryQueryTranslationTests
         var countSql = NormalizeSql(capture.Commands[0]);
         Assert.Contains("COUNT(*)", countSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("FROM \"AuditEntries\"", countSql);
-        Assert.Matches(@"lower\(""Action""\) = @\w+", countSql);
-        Assert.Matches(@"lower\(""EntityType""\) = @\w+", countSql);
+        Assert.Matches(@"""ActionNormalized"" = @\w+", countSql);
+        Assert.Matches(@"""EntityTypeNormalized"" = @\w+", countSql);
+        Assert.DoesNotContain("lower(", countSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ORDER BY", countSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("LIMIT", countSql, StringComparison.OrdinalIgnoreCase);
 
         var pageSql = NormalizeSql(capture.Commands[1]);
-        Assert.Matches(@"lower\(""Action""\) = @\w+", pageSql);
-        Assert.Matches(@"lower\(""EntityType""\) = @\w+", pageSql);
+        Assert.Matches(@"""ActionNormalized"" = @\w+", pageSql);
+        Assert.Matches(@"""EntityTypeNormalized"" = @\w+", pageSql);
+        Assert.DoesNotContain("lower(", pageSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("ORDER BY \"OccurredAtUtc\" DESC, \"Id\" DESC", pageSql);
         Assert.Matches(@"LIMIT @\w+ OFFSET @\w+", pageSql);
+
+        capture.Commands.Clear();
+        var pastEnd = await repository.ListAsync(new AuditLogQuery(
+            Page: 4, PageSize: 1, Action: " USER.CREATED ", EntityType: " USER "));
+
+        Assert.Empty(pastEnd.Items);
+        Assert.Equal(3, pastEnd.TotalCount);
+        var countOnlySql = NormalizeSql(Assert.Single(capture.Commands));
+        Assert.Contains("COUNT(*)", countOnlySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("LIMIT", countOnlySql, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void SqlServer_TranslatesFiltersOrderingAndPagingToSql()
+    public void SqlServer_TranslatesNormalizedFiltersOrderingAndPagingToSql()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlServer("Server=.;Database=AdminFlowTranslationOnly;Trusted_Connection=True;")
             .Options;
         using var context = new AppDbContext(options);
         var repository = new AuditEntryRepository(context);
-        var filteredQuery = new AuditLogQuery(
-            Page: 2, PageSize: 25, Action: " USER.CREATED ", EntityType: " USER ");
 
-        var filteredSql = NormalizeSql(repository.BuildPagedQuery(filteredQuery).ToQueryString());
-        Assert.Matches(@"LOWER\(\[Action\]\) = (N'user\.created'|@\w+)", filteredSql);
-        Assert.Matches(@"LOWER\(\[EntityType\]\) = (N'user'|@\w+)", filteredSql);
-        Assert.Contains("N'user.created'", filteredSql);
-        Assert.Contains("N'user'", filteredSql);
-        Assert.Contains("ORDER BY [OccurredAtUtc] DESC, [Id] DESC", filteredSql);
-        Assert.Matches(@"OFFSET @\w+ ROWS FETCH NEXT @\w+ ROWS ONLY", filteredSql);
+        var actionOnly = NormalizeSql(repository.BuildPagedQuery(new AuditLogQuery(
+                Page: 2, PageSize: 25, Action: " USER.CREATED "))
+            .ToQueryString());
+        Assert.Matches(@"\[ActionNormalized\] = (N'user\.created'|@\w+)", actionOnly);
+        Assert.DoesNotContain("[EntityTypeNormalized] =", actionOnly);
+        Assert.DoesNotContain("LOWER(", actionOnly, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("N'user.created'", actionOnly);
+        Assert.Contains("ORDER BY [OccurredAtUtc] DESC, [Id] DESC", actionOnly);
+        Assert.Matches(@"OFFSET @\w+ ROWS FETCH NEXT @\w+ ROWS ONLY", actionOnly);
+
+        var entityOnly = NormalizeSql(repository.BuildPagedQuery(new AuditLogQuery(
+                Page: 2, PageSize: 25, EntityType: " USER "))
+            .ToQueryString());
+        Assert.Matches(@"\[EntityTypeNormalized\] = (N'user'|@\w+)", entityOnly);
+        Assert.DoesNotContain("[ActionNormalized] =", entityOnly);
+        Assert.DoesNotContain("LOWER(", entityOnly, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("N'user'", entityOnly);
+
+        var combined = NormalizeSql(repository.BuildPagedQuery(new AuditLogQuery(
+                Page: 2, PageSize: 25, Action: " USER.CREATED ", EntityType: " USER "))
+            .ToQueryString());
+        Assert.Matches(@"\[ActionNormalized\] = (N'user\.created'|@\w+)", combined);
+        Assert.Matches(@"\[EntityTypeNormalized\] = (N'user'|@\w+)", combined);
+        Assert.DoesNotContain("LOWER(", combined, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("N'user.created'", combined);
+        Assert.Contains("N'user'", combined);
+        Assert.Contains("ORDER BY [OccurredAtUtc] DESC, [Id] DESC", combined);
+        Assert.Matches(@"OFFSET @\w+ ROWS FETCH NEXT @\w+ ROWS ONLY", combined);
 
         var defaultSql = NormalizeSql(repository.BuildPagedQuery(new AuditLogQuery(Page: 2)).ToQueryString());
         Assert.DoesNotContain("WHERE", defaultSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("LOWER(", defaultSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("[ActionNormalized] =", defaultSql);
+        Assert.DoesNotContain("[EntityTypeNormalized] =", defaultSql);
         Assert.Contains("ORDER BY [OccurredAtUtc] DESC, [Id] DESC", defaultSql);
         Assert.Matches(@"OFFSET @\w+ ROWS FETCH NEXT @\w+ ROWS ONLY", defaultSql);
     }

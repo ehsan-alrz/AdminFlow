@@ -33,6 +33,11 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("ActionNormalized")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("ActorEmail")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -45,6 +50,11 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("EntityTypeNormalized")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -65,13 +75,17 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                         .IsDescending()
                         .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id");
 
-                    b.HasIndex("Action", "OccurredAtUtc", "Id")
+                    b.HasIndex("ActionNormalized", "OccurredAtUtc", "Id")
                         .IsDescending(false, true, true)
-                        .HasDatabaseName("IX_AuditEntries_Action_OccurredAtUtc_Id");
+                        .HasDatabaseName("IX_AuditEntries_ActionNormalized_OccurredAtUtc_Id");
 
-                    b.HasIndex("EntityType", "OccurredAtUtc", "Id")
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ActionNormalized", "OccurredAtUtc", "Id"), new[] { "EntityTypeNormalized" });
+
+                    b.HasIndex("EntityTypeNormalized", "OccurredAtUtc", "Id")
                         .IsDescending(false, true, true)
-                        .HasDatabaseName("IX_AuditEntries_EntityType_OccurredAtUtc_Id");
+                        .HasDatabaseName("IX_AuditEntries_EntityTypeNormalized_OccurredAtUtc_Id");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("EntityTypeNormalized", "OccurredAtUtc", "Id"), new[] { "ActionNormalized" });
 
                     b.ToTable("AuditEntries", (string)null);
                 });

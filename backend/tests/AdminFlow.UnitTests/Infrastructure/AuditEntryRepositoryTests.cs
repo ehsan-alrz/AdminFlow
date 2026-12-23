@@ -190,6 +190,16 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         var byEntityType = await _repository.ListAsync(new AuditLogQuery(EntityType: "USER"));
         Assert.Equal(new[] { "Mixed casing" }, byEntityType.Items.Select(entry => entry.Summary));
         Assert.Equal(1, byEntityType.TotalCount);
+
+        var combined = await _repository.ListAsync(new AuditLogQuery(
+            Action: " user.created ", EntityType: " user "));
+        Assert.Equal(new[] { "Mixed casing" }, combined.Items.Select(entry => entry.Summary));
+        Assert.Equal(1, combined.TotalCount);
+
+        var mismatchedCombination = await _repository.ListAsync(new AuditLogQuery(
+            Action: " user.created ", EntityType: " department "));
+        Assert.Empty(mismatchedCombination.Items);
+        Assert.Equal(0, mismatchedCombination.TotalCount);
     }
 
     [Fact]
@@ -224,15 +234,27 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         Assert.Equal("datetime2", occurredAt!.GetColumnType());
         Assert.False(occurredAt!.IsNullable);
 
+        var actionNormalized = entity.FindProperty(nameof(AuditEntry.ActionNormalized));
+        Assert.NotNull(actionNormalized);
+        Assert.Equal("nvarchar(100)", actionNormalized!.GetColumnType());
+        Assert.Equal(AuditEntry.ActionMaxLength, actionNormalized.GetMaxLength());
+        Assert.False(actionNormalized.IsNullable);
+
+        var entityTypeNormalized = entity.FindProperty(nameof(AuditEntry.EntityTypeNormalized));
+        Assert.NotNull(entityTypeNormalized);
+        Assert.Equal("nvarchar(100)", entityTypeNormalized!.GetColumnType());
+        Assert.Equal(AuditEntry.EntityTypeMaxLength, entityTypeNormalized.GetMaxLength());
+        Assert.False(entityTypeNormalized.IsNullable);
+
         var indexes = entity.GetIndexes()
             .ToDictionary(
                 index => index.GetDatabaseName() ?? index.GetDefaultDatabaseName() ?? string.Empty);
         Assert.Equal(
             new[]
             {
-                "IX_AuditEntries_Action_OccurredAtUtc_Id",
+                "IX_AuditEntries_ActionNormalized_OccurredAtUtc_Id",
                 "IX_AuditEntries_ActorUserId",
-                "IX_AuditEntries_EntityType_OccurredAtUtc_Id",
+                "IX_AuditEntries_EntityTypeNormalized_OccurredAtUtc_Id",
                 "IX_AuditEntries_OccurredAtUtc_Id"
             },
             indexes.Keys.OrderBy(name => name, StringComparer.Ordinal));
@@ -242,13 +264,23 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
             [nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
             [true, true]);
         AssertIndex(
-            indexes["IX_AuditEntries_Action_OccurredAtUtc_Id"],
-            [nameof(AuditEntry.Action), nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
-            [false, true, true]);
+            indexes["IX_AuditEntries_ActionNormalized_OccurredAtUtc_Id"],
+            [
+                nameof(AuditEntry.ActionNormalized),
+                nameof(AuditEntry.OccurredAtUtc),
+                nameof(AuditEntry.Id)
+            ],
+            [false, true, true],
+            [nameof(AuditEntry.EntityTypeNormalized)]);
         AssertIndex(
-            indexes["IX_AuditEntries_EntityType_OccurredAtUtc_Id"],
-            [nameof(AuditEntry.EntityType), nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
-            [false, true, true]);
+            indexes["IX_AuditEntries_EntityTypeNormalized_OccurredAtUtc_Id"],
+            [
+                nameof(AuditEntry.EntityTypeNormalized),
+                nameof(AuditEntry.OccurredAtUtc),
+                nameof(AuditEntry.Id)
+            ],
+            [false, true, true],
+            [nameof(AuditEntry.ActionNormalized)]);
 
         Assert.Equal(AuditEntry.ActorEmailMaxLength,
             entity.FindProperty(nameof(AuditEntry.ActorEmail))!.GetMaxLength());
@@ -268,7 +300,8 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
     private static void AssertIndex(
         Microsoft.EntityFrameworkCore.Metadata.IIndex index,
         string[] properties,
-        bool[] descending)
+        bool[] descending,
+        string[]? includeProperties = null)
     {
         Assert.Equal(properties, index.Properties.Select(property => property.Name));
         // EF 10 stores an empty IsDescending list as "every column descending".
@@ -279,6 +312,9 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
             var values => values.ToArray()
         };
         Assert.Equal(descending, actual);
+        Assert.Equal(
+            includeProperties ?? [],
+            index.GetIncludeProperties() ?? []);
     }
 
     private static void SetId(AuditEntry entry, Guid id) =>

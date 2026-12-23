@@ -30,6 +30,17 @@ public class AuditEntryTests
     }
 
     [Fact]
+    public void Create_NormalizesFilterColumnsToLowercase()
+    {
+        var entry = Create(action: "  User.Created  ", entityType: "  USER  ");
+
+        Assert.Equal("User.Created", entry.Action);
+        Assert.Equal("USER", entry.EntityType);
+        Assert.Equal("user.created", entry.ActionNormalized);
+        Assert.Equal("user", entry.EntityTypeNormalized);
+    }
+
+    [Fact]
     public void Create_WithoutTimestamp_UsesUtcNow()
     {
         var before = DateTime.UtcNow;

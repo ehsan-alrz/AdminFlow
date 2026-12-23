@@ -31,16 +31,15 @@ public sealed class AuditEntryRepository(AppDbContext context) : IAuditRepositor
         var action = NormalizeFilter(query.Action);
         if (action is not null)
         {
-            // Lowercasing both sides keeps the exact match case-insensitive in every collation.
             var normalizedAction = action.ToLowerInvariant();
-            source = source.Where(entry => entry.Action.ToLower() == normalizedAction);
+            source = source.Where(entry => entry.ActionNormalized == normalizedAction);
         }
 
         var entityType = NormalizeFilter(query.EntityType);
         if (entityType is not null)
         {
             var normalizedEntityType = entityType.ToLowerInvariant();
-            source = source.Where(entry => entry.EntityType.ToLower() == normalizedEntityType);
+            source = source.Where(entry => entry.EntityTypeNormalized == normalizedEntityType);
         }
 
         return source;

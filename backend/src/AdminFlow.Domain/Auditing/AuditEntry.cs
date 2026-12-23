@@ -12,7 +12,9 @@ public sealed class AuditEntry
     public Guid ActorUserId { get; private set; }
     public string ActorEmail { get; private set; } = string.Empty;
     public string Action { get; private set; } = string.Empty;
+    public string ActionNormalized { get; private set; } = string.Empty;
     public string EntityType { get; private set; } = string.Empty;
+    public string EntityTypeNormalized { get; private set; } = string.Empty;
     public Guid EntityId { get; private set; }
     public string Summary { get; private set; } = string.Empty;
 
@@ -55,7 +57,9 @@ public sealed class AuditEntry
             ActorUserId = actorUserId,
             ActorEmail = normalizedEmail,
             Action = normalizedAction,
+            ActionNormalized = normalizedAction.ToLowerInvariant(),
             EntityType = normalizedEntityType,
+            EntityTypeNormalized = normalizedEntityType.ToLowerInvariant(),
             EntityId = entityId,
             Summary = normalizedSummary
         };

@@ -27,7 +27,15 @@ public class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEntry>
             .IsRequired()
             .HasMaxLength(AuditEntry.ActionMaxLength);
 
+        builder.Property(entry => entry.ActionNormalized)
+            .IsRequired()
+            .HasMaxLength(AuditEntry.ActionMaxLength);
+
         builder.Property(entry => entry.EntityType)
+            .IsRequired()
+            .HasMaxLength(AuditEntry.EntityTypeMaxLength);
+
+        builder.Property(entry => entry.EntityTypeNormalized)
             .IsRequired()
             .HasMaxLength(AuditEntry.EntityTypeMaxLength);
 
@@ -44,12 +52,14 @@ public class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEntry>
             .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id")
             .IsDescending(true, true);
 
-        builder.HasIndex(entry => new { entry.Action, entry.OccurredAtUtc, entry.Id })
-            .HasDatabaseName("IX_AuditEntries_Action_OccurredAtUtc_Id")
-            .IsDescending(false, true, true);
+        builder.HasIndex(entry => new { entry.ActionNormalized, entry.OccurredAtUtc, entry.Id })
+            .HasDatabaseName("IX_AuditEntries_ActionNormalized_OccurredAtUtc_Id")
+            .IsDescending(false, true, true)
+            .IncludeProperties(entry => new { entry.EntityTypeNormalized });
 
-        builder.HasIndex(entry => new { entry.EntityType, entry.OccurredAtUtc, entry.Id })
-            .HasDatabaseName("IX_AuditEntries_EntityType_OccurredAtUtc_Id")
-            .IsDescending(false, true, true);
+        builder.HasIndex(entry => new { entry.EntityTypeNormalized, entry.OccurredAtUtc, entry.Id })
+            .HasDatabaseName("IX_AuditEntries_EntityTypeNormalized_OccurredAtUtc_Id")
+            .IsDescending(false, true, true)
+            .IncludeProperties(entry => new { entry.ActionNormalized });
     }
 }
