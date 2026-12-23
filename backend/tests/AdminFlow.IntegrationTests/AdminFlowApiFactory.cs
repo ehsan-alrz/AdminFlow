@@ -1,3 +1,4 @@
+using AdminFlow.Domain.Auditing;
 using AdminFlow.Domain.Departments;
 using AdminFlow.Infrastructure.Identity;
 using AdminFlow.Infrastructure.Persistence;
@@ -173,6 +174,14 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
         db.Departments.Add(department);
         await db.SaveChangesAsync();
         return department.Id;
+    }
+
+    public async Task SeedAuditEntriesAsync(params AuditEntry[] entries)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.AuditEntries.AddRange(entries);
+        await db.SaveChangesAsync();
     }
 
     public async Task<Guid> SeedTransactionAsync(

@@ -58,10 +58,14 @@ public sealed class AuditTrailIntegrationTests
             $"/api/transactions/{transactionId}/approve", null);
         Assert.Equal(HttpStatusCode.OK, approveTransaction.StatusCode);
 
-        var (raw, entries) = await GetAuditLogsAsync(admin);
+        var (raw, page) = await GetAuditLogsAsync(admin);
+        var entries = Items(page);
         Assert.False(
             raw.Contains(targetPassword, StringComparison.Ordinal),
             "Audit log responses must never contain user passwords.");
+        Assert.Equal(1, page.GetProperty("page").GetInt32());
+        Assert.Equal(25, page.GetProperty("pageSize").GetInt32());
+        Assert.Equal(1, page.GetProperty("totalPages").GetInt32());
 
         var expected = new HashSet<(string Action, string EntityType, Guid EntityId)>
         {
@@ -74,6 +78,7 @@ public sealed class AuditTrailIntegrationTests
         };
 
         Assert.Equal(expected.Count, entries.Length);
+        Assert.Equal(expected.Count, page.GetProperty("totalCount").GetInt32());
 
         // Newest-first means timestamps are non-increasing. Entries recorded within the
         // same clock tick may come back in any order (the production tie-break is by id),
@@ -174,8 +179,10 @@ public sealed class AuditTrailIntegrationTests
                 $"{label}: expected {(int)expected} {expected}, got {(int)response.StatusCode} {response.StatusCode}.");
         }
 
-        var (_, entries) = await GetAuditLogsAsync(admin);
-        Assert.Empty(entries);
+        var (_, page) = await GetAuditLogsAsync(admin);
+        Assert.Empty(Items(page));
+        Assert.Equal(0, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal(0, page.GetProperty("totalPages").GetInt32());
     }
 
     [Fact]
@@ -196,8 +203,8 @@ public sealed class AuditTrailIntegrationTests
         });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
 
-        var (raw, entries) = await GetAuditLogsAsync(admin);
-        var entry = Assert.Single(entries);
+        var (raw, page) = await GetAuditLogsAsync(admin);
+        var entry = Assert.Single(Items(page));
         AssertEntryShape(entry);
         Assert.Equal(AuditActions.UserCreated, entry.GetProperty("action").GetString());
         Assert.False(raw.Contains(password, StringComparison.Ordinal));
@@ -233,18 +240,41 @@ public sealed class AuditTrailIntegrationTests
     private static async Task<Guid> ReadIdAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-    private static async Task<(string Raw, JsonElement[] Entries)> GetAuditLogsAsync(HttpClient client)
+    private static readonly string[] ExpectedPageProperties =
+    [
+        "items",
+        "page",
+        "pageSize",
+        "totalCount",
+        "totalPages"
+    ];
+
+    private static JsonElement[] Items(JsonElement page) =>
+        page.GetProperty("items")
+            .EnumerateArray()
+            .Select(element => element.Clone())
+            .ToArray();
+
+    private static async Task<(string Raw, JsonElement Page)> GetAuditLogsAsync(HttpClient client)
     {
         using var response = await client.GetAsync("/api/audit-logs");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var raw = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(raw);
-        var entries = document.RootElement
-            .EnumerateArray()
-            .Select(element => element.Clone())
-            .ToArray();
+        var page = document.RootElement.Clone();
 
-        return (raw, entries);
+        var actual = page
+            .EnumerateObject()
+            .Select(property => property.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        var expected = ExpectedPageProperties
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expected, actual);
+        Assert.Equal(JsonValueKind.Array, page.GetProperty("items").ValueKind);
+
+        return (raw, page);
     }
 }

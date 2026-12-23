@@ -1,3 +1,4 @@
+using AdminFlow.Application.Auditing;
 using AdminFlow.Domain.Auditing;
 using AdminFlow.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -43,7 +44,7 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         await _repository.AddAsync(entry);
         _context.ChangeTracker.Clear();
 
-        var stored = Assert.Single(await _repository.ListAsync());
+        var stored = Assert.Single((await _repository.ListAsync(DefaultQuery())).Items);
         Assert.Equal(entry.Id, stored.Id);
         Assert.Equal(occurredAt, stored.OccurredAtUtc);
         Assert.Equal(ActorId, stored.ActorUserId);
@@ -62,17 +63,144 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         await _repository.AddAsync(New("Middle", Moment(2)));
         _context.ChangeTracker.Clear();
 
-        var entries = await _repository.ListAsync();
+        var page = await _repository.ListAsync(DefaultQuery());
 
         Assert.Equal(
             new[] { "Newest", "Middle", "Oldest" },
-            entries.Select(entry => entry.Summary));
+            page.Items.Select(entry => entry.Summary));
+        Assert.Equal(3, page.TotalCount);
     }
 
     [Fact]
-    public async Task ListAsync_WhenEmpty_ReturnsAnEmptyList()
+    public async Task ListAsync_WhenEmpty_ReturnsAnEmptyPage()
     {
-        Assert.Empty(await _repository.ListAsync());
+        var page = await _repository.ListAsync(DefaultQuery());
+
+        Assert.Empty(page.Items);
+        Assert.Equal(0, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListAsync_PagesNewestFirstAndCountsAllMatchingRows()
+    {
+        for (var i = 1; i <= 5; i++)
+        {
+            await _repository.AddAsync(New($"Entry {i}", Moment(i)));
+        }
+
+        _context.ChangeTracker.Clear();
+
+        var first = await _repository.ListAsync(new AuditLogQuery(Page: 1, PageSize: 2));
+        var second = await _repository.ListAsync(new AuditLogQuery(Page: 2, PageSize: 2));
+        var third = await _repository.ListAsync(new AuditLogQuery(Page: 3, PageSize: 2));
+        var beyond = await _repository.ListAsync(new AuditLogQuery(Page: 4, PageSize: 2));
+        var huge = await _repository.ListAsync(new AuditLogQuery(Page: int.MaxValue, PageSize: 100));
+
+        Assert.Equal(new[] { "Entry 5", "Entry 4" }, first.Items.Select(entry => entry.Summary));
+        Assert.Equal(new[] { "Entry 3", "Entry 2" }, second.Items.Select(entry => entry.Summary));
+        Assert.Equal(new[] { "Entry 1" }, third.Items.Select(entry => entry.Summary));
+        Assert.Empty(beyond.Items);
+        Assert.Empty(huge.Items);
+        Assert.Equal(5, first.TotalCount);
+        Assert.Equal(5, second.TotalCount);
+        Assert.Equal(5, third.TotalCount);
+        Assert.Equal(5, beyond.TotalCount);
+        Assert.Equal(5, huge.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListAsync_FiltersByActionAndEntityTypeCaseInsensitivelyBeforePaging()
+    {
+        await _repository.AddAsync(
+            New(AuditActions.UserCreated, AuditEntityTypes.User, "User created 1", Moment(1)));
+        await _repository.AddAsync(
+            New(AuditActions.UserCreated, AuditEntityTypes.User, "User created 2", Moment(2)));
+        await _repository.AddAsync(
+            New(AuditActions.UserUpdated, AuditEntityTypes.User, "User updated", Moment(3)));
+        await _repository.AddAsync(
+            New(AuditActions.DepartmentCreated, AuditEntityTypes.Department, "Department created", Moment(4)));
+        await _repository.AddAsync(
+            New(AuditActions.TransactionApproved, AuditEntityTypes.Transaction, "Transaction approved", Moment(5)));
+        _context.ChangeTracker.Clear();
+
+        var byAction = await _repository.ListAsync(new AuditLogQuery(Action: "USER.CREATED"));
+        Assert.Equal(
+            new[] { "User created 2", "User created 1" },
+            byAction.Items.Select(entry => entry.Summary));
+        Assert.Equal(2, byAction.TotalCount);
+
+        var byEntityType = await _repository.ListAsync(new AuditLogQuery(EntityType: "user"));
+        Assert.Equal(
+            new[] { "User updated", "User created 2", "User created 1" },
+            byEntityType.Items.Select(entry => entry.Summary));
+        Assert.Equal(3, byEntityType.TotalCount);
+
+        var combined = await _repository.ListAsync(new AuditLogQuery(
+            Action: " user.created ", EntityType: " USER "));
+        Assert.Equal(
+            new[] { "User created 2", "User created 1" },
+            combined.Items.Select(entry => entry.Summary));
+        Assert.Equal(2, combined.TotalCount);
+
+        var filteredSecondPage = await _repository.ListAsync(
+            new AuditLogQuery(Page: 2, PageSize: 1, Action: "user.created"));
+        Assert.Equal(new[] { "User created 1" }, filteredSecondPage.Items.Select(entry => entry.Summary));
+        Assert.Equal(2, filteredSecondPage.TotalCount);
+
+        var partial = await _repository.ListAsync(new AuditLogQuery(Action: "user"));
+        Assert.Empty(partial.Items);
+        Assert.Equal(0, partial.TotalCount);
+
+        var blank = await _repository.ListAsync(new AuditLogQuery(
+            Page: 2, PageSize: 2, Action: "   ", EntityType: ""));
+        Assert.Equal(new[] { "User updated", "User created 2" }, blank.Items.Select(entry => entry.Summary));
+        Assert.Equal(5, blank.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListAsync_WhenTimestampsTie_OrdersByIdDescending()
+    {
+        var lowerId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higherId = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        var lower = New("Lower id", Moment(1));
+        var higher = New("Higher id", Moment(1));
+        SetId(lower, lowerId);
+        SetId(higher, higherId);
+        await _repository.AddAsync(lower);
+        await _repository.AddAsync(higher);
+        _context.ChangeTracker.Clear();
+
+        var page = await _repository.ListAsync(DefaultQuery());
+
+        Assert.Equal(new[] { "Higher id", "Lower id" }, page.Items.Select(entry => entry.Summary));
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListAsync_ComparesStoredActionAndEntityTypeCaseInsensitively()
+    {
+        await _repository.AddAsync(New("User.Created", "User", "Mixed casing", Moment(1)));
+        _context.ChangeTracker.Clear();
+
+        var byAction = await _repository.ListAsync(new AuditLogQuery(Action: "user.created"));
+        Assert.Equal(new[] { "Mixed casing" }, byAction.Items.Select(entry => entry.Summary));
+        Assert.Equal(1, byAction.TotalCount);
+
+        var byEntityType = await _repository.ListAsync(new AuditLogQuery(EntityType: "USER"));
+        Assert.Equal(new[] { "Mixed casing" }, byEntityType.Items.Select(entry => entry.Summary));
+        Assert.Equal(1, byEntityType.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListAsync_DoesNotTrackReturnedEntries()
+    {
+        await _repository.AddAsync(New("Tracked?", Moment(1)));
+        _context.ChangeTracker.Clear();
+
+        var page = await _repository.ListAsync(DefaultQuery());
+
+        Assert.Single(page.Items);
+        Assert.Empty(_context.ChangeTracker.Entries<AuditEntry>());
     }
 
     [Fact]
@@ -112,12 +240,24 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         Assert.Empty(entity.GetForeignKeys());
     }
 
+    private static AuditLogQuery DefaultQuery() => new();
+
+    private static void SetId(AuditEntry entry, Guid id) =>
+        typeof(AuditEntry)
+            .GetProperty(nameof(AuditEntry.Id))!
+            .GetSetMethod(nonPublic: true)!
+            .Invoke(entry, [id]);
+
     private static AuditEntry New(string summary, DateTime occurredAtUtc) =>
+        New(AuditActions.DepartmentUpdated, AuditEntityTypes.Department, summary, occurredAtUtc);
+
+    private static AuditEntry New(
+        string action, string entityType, string summary, DateTime occurredAtUtc) =>
         AuditEntry.Create(
             ActorId,
             "admin@example.com",
-            AuditActions.DepartmentUpdated,
-            AuditEntityTypes.Department,
+            action,
+            entityType,
             Guid.NewGuid(),
             summary,
             occurredAtUtc);

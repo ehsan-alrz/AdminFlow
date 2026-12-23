@@ -41,8 +41,9 @@ public class AuditWriterTests
     {
         public List<AuditEntry> Added { get; } = [];
 
-        public Task<IReadOnlyList<AuditEntry>> ListAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<AuditEntry>>(Added);
+        public Task<AuditLogPage> ListAsync(
+            AuditLogQuery query, CancellationToken ct = default) =>
+            Task.FromResult(new AuditLogPage(Added, Added.Count));
 
         public Task AddAsync(AuditEntry entry, CancellationToken ct = default)
         {

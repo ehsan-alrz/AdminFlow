@@ -110,8 +110,10 @@ public sealed class AuthorizationTests
 
         using var audit = await admin.GetAsync("/api/audit-logs");
         Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
-        var entries = await audit.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(0, entries.GetArrayLength());
+        var page = await audit.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal(0, page.GetProperty("totalPages").GetInt32());
+        Assert.Empty(page.GetProperty("items").EnumerateArray());
 
         using var departmentsRead = await employee.GetAsync("/api/departments");
         Assert.Equal(HttpStatusCode.OK, departmentsRead.StatusCode);
@@ -126,8 +128,11 @@ public sealed class AuthorizationTests
         var transactionId = await app.SeedTransactionAsync(adminId);
         using var auditor = await app.CreateClientAsAsync(Roles.Auditor);
 
-        using var audit = await auditor.GetAsync("/api/audit-logs");
+        using var audit = await auditor.GetAsync("/api/audit-logs?page=1&pageSize=5");
         Assert.Equal(HttpStatusCode.OK, audit.StatusCode);
+        var auditPage = await audit.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, auditPage.GetProperty("page").GetInt32());
+        Assert.Equal(5, auditPage.GetProperty("pageSize").GetInt32());
 
         using var transactions = await auditor.GetAsync("/api/transactions");
         Assert.Equal(HttpStatusCode.OK, transactions.StatusCode);
