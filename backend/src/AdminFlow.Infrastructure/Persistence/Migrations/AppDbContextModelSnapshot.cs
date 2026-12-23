@@ -61,7 +61,17 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ActorUserId");
 
-                    b.HasIndex("OccurredAtUtc");
+                    b.HasIndex("OccurredAtUtc", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id");
+
+                    b.HasIndex("Action", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("IX_AuditEntries_Action_OccurredAtUtc_Id");
+
+                    b.HasIndex("EntityType", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("IX_AuditEntries_EntityType_OccurredAtUtc_Id");
 
                     b.ToTable("AuditEntries", (string)null);
                 });

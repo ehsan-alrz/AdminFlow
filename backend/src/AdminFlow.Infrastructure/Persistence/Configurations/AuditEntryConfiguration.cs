@@ -38,7 +38,18 @@ public class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEntry>
             .IsRequired()
             .HasMaxLength(AuditEntry.SummaryMaxLength);
 
-        builder.HasIndex(entry => entry.OccurredAtUtc);
         builder.HasIndex(entry => entry.ActorUserId);
+
+        builder.HasIndex(entry => new { entry.OccurredAtUtc, entry.Id })
+            .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id")
+            .IsDescending(true, true);
+
+        builder.HasIndex(entry => new { entry.Action, entry.OccurredAtUtc, entry.Id })
+            .HasDatabaseName("IX_AuditEntries_Action_OccurredAtUtc_Id")
+            .IsDescending(false, true, true);
+
+        builder.HasIndex(entry => new { entry.EntityType, entry.OccurredAtUtc, entry.Id })
+            .HasDatabaseName("IX_AuditEntries_EntityType_OccurredAtUtc_Id")
+            .IsDescending(false, true, true);
     }
 }

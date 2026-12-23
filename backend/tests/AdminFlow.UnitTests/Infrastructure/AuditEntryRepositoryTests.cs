@@ -2,6 +2,7 @@ using AdminFlow.Application.Auditing;
 using AdminFlow.Domain.Auditing;
 using AdminFlow.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace AdminFlow.UnitTests.Infrastructure;
 
@@ -204,14 +205,16 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Model_ConfiguresUtcTimestampIndexesAndNoForeignKeys()
+    public void Model_ConfiguresAuditQueryIndexesAndNoForeignKeys()
     {
         // Column types and indexes are relational metadata, so inspect the SQL Server model.
         var sqlOptions = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlServer("Server=.;Database=AdminFlowModelOnly;Trusted_Connection=True;")
             .Options;
         using var context = new AppDbContext(sqlOptions);
-        var entity = context.Model.FindEntityType(typeof(AuditEntry));
+        var model = context.GetService<
+            Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
+        var entity = model.FindEntityType(typeof(AuditEntry));
 
         Assert.NotNull(entity);
         Assert.Equal("AuditEntries", entity!.GetTableName());
@@ -222,10 +225,30 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
         Assert.False(occurredAt!.IsNullable);
 
         var indexes = entity.GetIndexes()
-            .Select(index => string.Join(",", index.Properties.Select(property => property.Name)))
-            .ToList();
-        Assert.Contains(nameof(AuditEntry.OccurredAtUtc), indexes);
-        Assert.Contains(nameof(AuditEntry.ActorUserId), indexes);
+            .ToDictionary(
+                index => index.GetDatabaseName() ?? index.GetDefaultDatabaseName() ?? string.Empty);
+        Assert.Equal(
+            new[]
+            {
+                "IX_AuditEntries_Action_OccurredAtUtc_Id",
+                "IX_AuditEntries_ActorUserId",
+                "IX_AuditEntries_EntityType_OccurredAtUtc_Id",
+                "IX_AuditEntries_OccurredAtUtc_Id"
+            },
+            indexes.Keys.OrderBy(name => name, StringComparer.Ordinal));
+
+        AssertIndex(
+            indexes["IX_AuditEntries_OccurredAtUtc_Id"],
+            [nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
+            [true, true]);
+        AssertIndex(
+            indexes["IX_AuditEntries_Action_OccurredAtUtc_Id"],
+            [nameof(AuditEntry.Action), nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
+            [false, true, true]);
+        AssertIndex(
+            indexes["IX_AuditEntries_EntityType_OccurredAtUtc_Id"],
+            [nameof(AuditEntry.EntityType), nameof(AuditEntry.OccurredAtUtc), nameof(AuditEntry.Id)],
+            [false, true, true]);
 
         Assert.Equal(AuditEntry.ActorEmailMaxLength,
             entity.FindProperty(nameof(AuditEntry.ActorEmail))!.GetMaxLength());
@@ -241,6 +264,22 @@ public sealed class AuditEntryRepositoryTests : IAsyncLifetime
     }
 
     private static AuditLogQuery DefaultQuery() => new();
+
+    private static void AssertIndex(
+        Microsoft.EntityFrameworkCore.Metadata.IIndex index,
+        string[] properties,
+        bool[] descending)
+    {
+        Assert.Equal(properties, index.Properties.Select(property => property.Name));
+        // EF 10 stores an empty IsDescending list as "every column descending".
+        var actual = index.IsDescending switch
+        {
+            null => Enumerable.Repeat(false, properties.Length).ToArray(),
+            { Count: 0 } => Enumerable.Repeat(true, properties.Length).ToArray(),
+            var values => values.ToArray()
+        };
+        Assert.Equal(descending, actual);
+    }
 
     private static void SetId(AuditEntry entry, Guid id) =>
         typeof(AuditEntry)
