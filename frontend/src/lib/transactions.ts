@@ -1,8 +1,11 @@
+export const REVIEW_COMMENT_MAX_LENGTH = 1000;
+
 export type TransactionReview = {
   step: string;
   decision: string;
   reviewerUserId: string;
   reviewedAtUtc: string;
+  comment: string | null;
 };
 
 export type TransactionSummary = {
@@ -60,10 +63,19 @@ export type ReviewAction = "approve" | "reject";
 export async function reviewTransaction(
   id: string,
   action: ReviewAction,
+  comment?: string,
 ): Promise<Transaction> {
+  const trimmedComment = comment?.trim();
+  const init: RequestInit = { method: "POST" };
+
+  if (trimmedComment) {
+    init.headers = { "content-type": "application/json" };
+    init.body = JSON.stringify({ comment: trimmedComment });
+  }
+
   const response = await fetch(
     `/api/transactions/${encodeURIComponent(id)}/${action}`,
-    { method: "POST" },
+    init,
   );
 
   if (!response.ok) {

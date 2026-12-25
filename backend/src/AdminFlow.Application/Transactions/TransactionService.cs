@@ -57,6 +57,7 @@ public sealed class TransactionService(
         Guid id,
         bool approve,
         TransactionRequester requester,
+        string? comment = null,
         CancellationToken ct = default)
     {
         var scope = RolePolicy.GetEffectiveScope(requester.Roles, Permissions.TransactionsApprove);
@@ -94,8 +95,12 @@ public sealed class TransactionService(
         try
         {
             review = approve
-                ? transaction.Approve(requester.UserId)
-                : transaction.Reject(requester.UserId);
+                ? transaction.Approve(requester.UserId, comment)
+                : transaction.Reject(requester.UserId, comment);
+        }
+        catch (ArgumentException ex)
+        {
+            return TransactionResult<TransactionDto>.Fail(TransactionError.Validation, ex.Message);
         }
         catch (InvalidOperationException ex)
         {
@@ -308,7 +313,8 @@ public sealed class TransactionService(
             review.Step.ToString(),
             review.Decision.ToString(),
             review.ReviewerUserId,
-            AsUtc(review.ReviewedAtUtc));
+            AsUtc(review.ReviewedAtUtc),
+            review.Comment);
 
     /// <summary>
     /// EF materializes UTC <c>datetime2</c> values with <see cref="DateTimeKind.Unspecified"/>.

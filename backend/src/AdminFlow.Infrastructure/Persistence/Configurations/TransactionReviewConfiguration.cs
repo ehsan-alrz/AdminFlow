@@ -31,6 +31,9 @@ public class TransactionReviewConfiguration : IEntityTypeConfiguration<Transacti
         builder.Property(review => review.ReviewedAtUtc)
             .IsRequired();
 
+        builder.Property(review => review.Comment)
+            .HasMaxLength(TransactionReview.CommentMaxLength);
+
         builder.HasOne<Transaction>()
             .WithMany()
             .HasForeignKey(review => review.TransactionId)

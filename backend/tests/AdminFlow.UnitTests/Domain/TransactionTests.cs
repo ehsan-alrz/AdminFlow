@@ -209,4 +209,74 @@ public class TransactionTests
         Assert.Equal(TransactionStatus.Submitted, transaction.Status);
         Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, transaction.CurrentStep);
     }
+
+    [Fact]
+    public void Approve_WithComment_RecordsTrimmedComment()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+
+        var review = transaction.Approve(ReviewerId, "  Looks good.\nProceed.  ");
+
+        Assert.Equal("Looks good.\nProceed.", review.Comment);
+        Assert.Equal(TransactionStatus.Approved, transaction.Status);
+    }
+
+    [Fact]
+    public void Approve_WithoutComment_RecordsNullComment()
+    {
+        var transaction = Transaction.Create("Purchase request", "Body", CreatorId, null);
+
+        var review = transaction.Approve(ReviewerId);
+
+        Assert.Null(review.Comment);
+    }
+
+    [Fact]
+    public void Reject_WithComment_RecordsTrimmedComment()
+    {
+        var transaction = Transaction.Create(
+            "Leave request", "Body", CreatorId, Guid.NewGuid());
+
+        var review = transaction.Reject(ReviewerId, "  Missing receipt.  ");
+
+        Assert.Equal("Missing receipt.", review.Comment);
+        Assert.Equal(TransactionStatus.Rejected, transaction.Status);
+    }
+
+    [Fact]
+    public void Reject_WithBlankComment_RecordsNullComment()
+    {
+        var transaction = Transaction.Create(
+            "Leave request", "Body", CreatorId, Guid.NewGuid());
+
+        var review = transaction.Reject(ReviewerId, "   ");
+
+        Assert.Null(review.Comment);
+    }
+
+    [Fact]
+    public void Approve_WithOverlongComment_ThrowsAndKeepsWorkflowState()
+    {
+        var transaction = Transaction.Create(
+            "Leave request", "Body", CreatorId, Guid.NewGuid());
+        var comment = new string('a', TransactionReview.CommentMaxLength + 1);
+
+        Assert.Throws<ArgumentException>(() => transaction.Approve(ReviewerId, comment));
+        Assert.Equal(TransactionStatus.Submitted, transaction.Status);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, transaction.CurrentStep);
+        Assert.Null(transaction.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public void Reject_WithOverlongComment_ThrowsAndKeepsWorkflowState()
+    {
+        var transaction = Transaction.Create(
+            "Leave request", "Body", CreatorId, Guid.NewGuid());
+        var comment = new string('a', TransactionReview.CommentMaxLength + 1);
+
+        Assert.Throws<ArgumentException>(() => transaction.Reject(ReviewerId, comment));
+        Assert.Equal(TransactionStatus.Submitted, transaction.Status);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, transaction.CurrentStep);
+        Assert.Null(transaction.UpdatedAtUtc);
+    }
 }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  REVIEW_COMMENT_MAX_LENGTH,
   reviewTransaction,
   TransactionApiError,
   type ReviewAction,
@@ -11,6 +12,7 @@ import {
 export function TransactionActions({ transactionId }: { transactionId: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState<ReviewAction | null>(null);
+  const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   async function review(action: ReviewAction) {
@@ -18,7 +20,8 @@ export function TransactionActions({ transactionId }: { transactionId: string })
     setBusy(action);
 
     try {
-      await reviewTransaction(transactionId, action);
+      await reviewTransaction(transactionId, action, comment);
+      setComment("");
       router.refresh();
     } catch (cause) {
       if (cause instanceof TransactionApiError && cause.status === 401) {
@@ -39,6 +42,30 @@ export function TransactionActions({ transactionId }: { transactionId: string })
           {error}
         </p>
       )}
+      <div className="space-y-1">
+        <label
+          htmlFor="review-comment"
+          className="block text-xs font-medium uppercase text-gray-600"
+        >
+          Comment (optional)
+        </label>
+        <textarea
+          id="review-comment"
+          data-testid="review-comment"
+          aria-describedby="review-comment-hint"
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+          maxLength={REVIEW_COMMENT_MAX_LENGTH}
+          rows={3}
+          placeholder="Add an optional note for the review history."
+          disabled={busy !== null}
+          className="w-full rounded border border-gray-300 px-3 py-2 text-sm text-gray-900 disabled:opacity-60"
+        />
+        <p id="review-comment-hint" className="text-xs text-gray-500">
+          Up to {REVIEW_COMMENT_MAX_LENGTH} characters. Included in the review history
+          when provided.
+        </p>
+      </div>
       <div className="flex flex-wrap gap-3">
         <button
           type="button"

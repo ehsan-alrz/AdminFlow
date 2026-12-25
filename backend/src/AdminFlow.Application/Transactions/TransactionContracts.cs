@@ -6,7 +6,8 @@ public record TransactionReviewDto(
     string Step,
     string Decision,
     Guid ReviewerUserId,
-    DateTime ReviewedAtUtc);
+    DateTime ReviewedAtUtc,
+    string? Comment);
 
 public record TransactionDto(
     Guid Id,
@@ -37,6 +38,8 @@ public record TransactionSummaryDto(
     Guid? AssignedDepartmentId);
 
 public record CreateTransactionRequest(string Subject, string Body);
+
+public record ReviewTransactionRequest(string? Comment);
 
 /// <summary>
 /// Visibility filter for transaction queries. A null value means "no restriction".

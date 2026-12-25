@@ -62,9 +62,10 @@ public class Transaction : Entity
     /// submitted transaction to the system-admin step; approving the system-admin
     /// step marks the transaction <see cref="TransactionStatus.Approved"/>.
     /// </summary>
-    public TransactionReview Approve(Guid reviewerUserId)
+    public TransactionReview Approve(Guid reviewerUserId, string? comment = null)
     {
-        var review = RecordDecision(reviewerUserId, TransactionReviewDecision.Approved);
+        var review = RecordDecision(
+            reviewerUserId, TransactionReviewDecision.Approved, comment);
 
         if (CurrentStep == TransactionWorkflowStep.DepartmentManagerReview)
         {
@@ -83,9 +84,10 @@ public class Transaction : Entity
     /// <summary>
     /// Rejects the transaction at its current step, ending the workflow.
     /// </summary>
-    public TransactionReview Reject(Guid reviewerUserId)
+    public TransactionReview Reject(Guid reviewerUserId, string? comment = null)
     {
-        var review = RecordDecision(reviewerUserId, TransactionReviewDecision.Rejected);
+        var review = RecordDecision(
+            reviewerUserId, TransactionReviewDecision.Rejected, comment);
 
         Status = TransactionStatus.Rejected;
         CurrentStep = null;
@@ -94,7 +96,7 @@ public class Transaction : Entity
     }
 
     private TransactionReview RecordDecision(
-        Guid reviewerUserId, TransactionReviewDecision decision)
+        Guid reviewerUserId, TransactionReviewDecision decision, string? comment)
     {
         if (Status != TransactionStatus.Submitted)
             throw new InvalidOperationException(
@@ -104,6 +106,7 @@ public class Transaction : Entity
             throw new InvalidOperationException(
                 "Submitted transaction has no current workflow step.");
 
-        return TransactionReview.Create(Id, step, decision, reviewerUserId);
+        return TransactionReview.Create(
+            Id, step, decision, reviewerUserId, comment: comment);
     }
 }

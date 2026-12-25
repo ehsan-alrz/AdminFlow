@@ -140,6 +140,7 @@ public class TransactionServiceTests
         var review = Assert.Single(result.Value.ReviewHistory);
         Assert.Equal("SystemAdminApproval", review.Step);
         Assert.Equal("Approved", review.Decision);
+        Assert.Null(review.Comment);
         Assert.Equal(requester.UserId, review.ReviewerUserId);
         Assert.Equal(DateTimeKind.Utc, review.ReviewedAtUtc.Kind);
         Assert.Equal(TransactionStatus.Approved, _repository.Items.Single().Status);
@@ -172,6 +173,7 @@ public class TransactionServiceTests
         var review = Assert.Single(result.Value.ReviewHistory);
         Assert.Equal("SystemAdminApproval", review.Step);
         Assert.Equal("Rejected", review.Decision);
+        Assert.Null(review.Comment);
         Assert.Equal(TransactionStatus.Rejected, _repository.Items.Single().Status);
         Assert.Equal(1, _repository.AddReviewCount);
 
@@ -493,6 +495,152 @@ public class TransactionServiceTests
         Assert.Equal(TransactionError.Forbidden, result.Error);
         Assert.Equal(TransactionStatus.Submitted, transaction.Status);
         Assert.Equal(TransactionWorkflowStep.SystemAdminApproval, transaction.CurrentStep);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.AddReviewCount);
+        Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task SetStatus_AsManager_ApproveWithComment_ReturnsTrimmedCommentInHistory()
+    {
+        var manager = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create(
+            "Team request", "Body", Guid.NewGuid(), manager.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id,
+            approve: true,
+            manager,
+            comment: "  Looks good.\nProceed to admin.  ");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Submitted", result.Value!.Status);
+        Assert.Equal("SystemAdminApproval", result.Value.CurrentStep);
+        var review = Assert.Single(result.Value.ReviewHistory);
+        Assert.Equal("DepartmentManagerReview", review.Step);
+        Assert.Equal("Approved", review.Decision);
+        Assert.Equal("Looks good.\nProceed to admin.", review.Comment);
+        Assert.Equal(1, _repository.UpdateCount);
+        Assert.Equal(1, _repository.AddReviewCount);
+        Assert.Equal(1, _repository.SaveCount);
+        Assert.Single(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task SetStatus_AsAdmin_ApproveWithBlankComment_StoresNullComment()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: true, requester, comment: "   \t  ");
+
+        Assert.True(result.Succeeded);
+        var review = Assert.Single(result.Value!.ReviewHistory);
+        Assert.Equal("Approved", review.Decision);
+        Assert.Null(review.Comment);
+        Assert.Equal(1, _repository.AddReviewCount);
+    }
+
+    [Fact]
+    public async Task SetStatus_AsManager_RejectWithComment_ReturnsTrimmedCommentInHistory()
+    {
+        var manager = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create(
+            "Team request", "Body", Guid.NewGuid(), manager.DepartmentId);
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: false, manager, comment: "  Missing receipt.  ");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Rejected", result.Value!.Status);
+        var review = Assert.Single(result.Value.ReviewHistory);
+        Assert.Equal("Rejected", review.Decision);
+        Assert.Equal("Missing receipt.", review.Comment);
+        Assert.Equal(1, _repository.AddReviewCount);
+        Assert.Equal(1, _repository.SaveCount);
+        Assert.Equal(AuditActions.TransactionRejected, Assert.Single(_audit.Entries).Action);
+    }
+
+    [Fact]
+    public async Task SetStatus_ApproveWithOverlongComment_ReturnsValidationWithoutSaving()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        _repository.Seed(transaction);
+        var comment = new string('a', TransactionReview.CommentMaxLength + 1);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: true, requester, comment: comment);
+
+        Assert.Equal(TransactionError.Validation, result.Error);
+        Assert.Contains(result.Messages, message => message.Contains("1000"));
+        Assert.Equal(TransactionStatus.Submitted, transaction.Status);
+        Assert.Equal(TransactionWorkflowStep.SystemAdminApproval, transaction.CurrentStep);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.AddReviewCount);
+        Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task SetStatus_RejectWithOverlongComment_ReturnsValidationWithoutSaving()
+    {
+        var manager = Request(Roles.DepartmentManager, Guid.NewGuid());
+        var transaction = Transaction.Create(
+            "Team request", "Body", Guid.NewGuid(), manager.DepartmentId);
+        _repository.Seed(transaction);
+        var comment = new string('a', TransactionReview.CommentMaxLength + 1);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: false, manager, comment: comment);
+
+        Assert.Equal(TransactionError.Validation, result.Error);
+        Assert.Contains(result.Messages, message => message.Contains("1000"));
+        Assert.Equal(TransactionStatus.Submitted, transaction.Status);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, transaction.CurrentStep);
+        Assert.Null(transaction.UpdatedAtUtc);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.AddReviewCount);
+        Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task SetStatus_WhenAlreadyReviewedWithComment_ReturnsConflictWithoutSavingComment()
+    {
+        var requester = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Purchase request", "Body", Guid.NewGuid(), null);
+        transaction.Approve(Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: true, requester, comment: "  Too late.  ");
+
+        Assert.Equal(TransactionError.Conflict, result.Error);
+        Assert.Equal(0, _repository.UpdateCount);
+        Assert.Equal(0, _repository.AddReviewCount);
+        Assert.Equal(0, _repository.SaveCount);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task SetStatus_WhenNotAssignedWithComment_ReturnsForbiddenWithoutSavingComment()
+    {
+        var admin = Request(Roles.SystemAdmin, departmentId: null);
+        var transaction = Transaction.Create("Team request", "Body", Guid.NewGuid(), Guid.NewGuid());
+        _repository.Seed(transaction);
+
+        var result = await _service.SetStatusAsync(
+            transaction.Id, approve: true, admin, comment: "  Not mine to approve.  ");
+
+        Assert.Equal(TransactionError.Forbidden, result.Error);
+        Assert.Equal(TransactionStatus.Submitted, transaction.Status);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, transaction.CurrentStep);
         Assert.Equal(0, _repository.UpdateCount);
         Assert.Equal(0, _repository.AddReviewCount);
         Assert.Equal(0, _repository.SaveCount);

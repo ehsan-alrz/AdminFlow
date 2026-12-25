@@ -214,6 +214,14 @@ export default async function TransactionDetailPage({
                   >
                     {formatWorkflowTimestamp(review.reviewedAtUtc)}
                   </time>
+                  {review.comment && (
+                    <p
+                      data-testid="review-history-comment"
+                      className="w-full whitespace-pre-wrap break-words rounded bg-gray-50 px-3 py-2 text-sm text-gray-700"
+                    >
+                      {review.comment}
+                    </p>
+                  )}
                 </li>
               ))}
             </ol>

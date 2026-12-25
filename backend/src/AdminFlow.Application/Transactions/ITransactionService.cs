@@ -24,5 +24,6 @@ public interface ITransactionService
         Guid id,
         bool approve,
         TransactionRequester requester,
+        string? comment = null,
         CancellationToken ct = default);
 }

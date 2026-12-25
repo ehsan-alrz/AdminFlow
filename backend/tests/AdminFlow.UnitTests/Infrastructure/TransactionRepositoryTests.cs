@@ -186,6 +186,37 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AddReview_PersistsCommentAndNullForCommentlessReview()
+    {
+        var transaction = New("Comment history", Guid.NewGuid(), _departmentId, Moment(1));
+        await AddAsync(transaction);
+        var withComment = TransactionReview.Create(
+            transaction.Id,
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            Moment(2),
+            "  Looks good.\nProceed to admin.  ");
+        var withoutComment = TransactionReview.Create(
+            transaction.Id,
+            TransactionWorkflowStep.SystemAdminApproval,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            Moment(3));
+
+        _repository.AddReview(withComment);
+        _repository.AddReview(withoutComment);
+        await _repository.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var history = await _repository.GetReviewsAsync(transaction.Id);
+
+        Assert.Equal(2, history.Count);
+        Assert.Equal("Looks good.\nProceed to admin.", history[0].Comment);
+        Assert.Null(history[1].Comment);
+    }
+
+    [Fact]
     public async Task GetReviewsAsync_ReturnsOnlyTheRequestedTransactionsHistory()
     {
         var first = New("First", Guid.NewGuid(), _departmentId, Moment(1));
@@ -374,6 +405,25 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
             },
             index.Properties.Select(property => property.Name));
         Assert.False(index.IsUnique);
+    }
+
+    [Fact]
+    public void Model_ConfiguresReviewCommentAsOptionalNvarchar1000()
+    {
+        var sqlOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer("Server=.;Database=AdminFlowModelOnly;Trusted_Connection=True;")
+            .Options;
+        using var context = new AppDbContext(sqlOptions);
+        var model = context.GetService<IDesignTimeModel>().Model;
+
+        var review = model.FindEntityType(typeof(TransactionReview));
+        Assert.NotNull(review);
+        var comment = review!.FindProperty(nameof(TransactionReview.Comment));
+        Assert.NotNull(comment);
+        Assert.True(comment!.IsNullable);
+        Assert.Equal("nvarchar(1000)", comment.GetColumnType());
+        Assert.Equal(TransactionReview.CommentMaxLength, comment.GetMaxLength());
+        Assert.Equal(typeof(string), comment.ClrType);
     }
 
     [Fact]

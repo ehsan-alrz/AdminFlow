@@ -5,6 +5,7 @@ using AdminFlow.Application.Transactions;
 using AdminFlow.Domain.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace AdminFlow.API.Controllers;
 
@@ -98,15 +99,22 @@ public class TransactionsController(
 
     [HttpPost("{id:guid}/approve")]
     [RequirePermission(Permissions.TransactionsApprove)]
-    public Task<IActionResult> Approve(Guid id, CancellationToken ct) =>
-        SetStatusAsync(id, approve: true, ct);
+    public Task<IActionResult> Approve(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ReviewTransactionRequest? request,
+        CancellationToken ct) =>
+        SetStatusAsync(id, approve: true, request?.Comment, ct);
 
     [HttpPost("{id:guid}/reject")]
     [RequirePermission(Permissions.TransactionsApprove)]
-    public Task<IActionResult> Reject(Guid id, CancellationToken ct) =>
-        SetStatusAsync(id, approve: false, ct);
+    public Task<IActionResult> Reject(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ReviewTransactionRequest? request,
+        CancellationToken ct) =>
+        SetStatusAsync(id, approve: false, request?.Comment, ct);
 
-    private async Task<IActionResult> SetStatusAsync(Guid id, bool approve, CancellationToken ct)
+    private async Task<IActionResult> SetStatusAsync(
+        Guid id, bool approve, string? comment, CancellationToken ct)
     {
         var requester = await ResolveRequesterAsync(ct);
         if (requester is null)
@@ -114,7 +122,8 @@ public class TransactionsController(
             return Unauthorized();
         }
 
-        var result = await transactionService.SetStatusAsync(id, approve, requester, ct);
+        var result = await transactionService.SetStatusAsync(
+            id, approve, requester, comment, ct);
 
         return result.Error switch
         {

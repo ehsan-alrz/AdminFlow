@@ -91,4 +91,78 @@ public class TransactionReviewTests
             Guid.NewGuid(),
             local));
     }
+
+    [Fact]
+    public void Create_WithComment_TrimsAndStoresIt()
+    {
+        var review = TransactionReview.Create(
+            Guid.NewGuid(),
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            comment: "  Looks good.\nProceed with review.  ");
+
+        Assert.Equal("Looks good.\nProceed with review.", review.Comment);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\r\n\t")]
+    public void Create_WithBlankComment_StoresNull(string? comment)
+    {
+        var review = TransactionReview.Create(
+            Guid.NewGuid(),
+            TransactionWorkflowStep.SystemAdminApproval,
+            TransactionReviewDecision.Rejected,
+            Guid.NewGuid(),
+            comment: comment);
+
+        Assert.Null(review.Comment);
+    }
+
+    [Fact]
+    public void Create_WithMaxLengthComment_StoresIt()
+    {
+        var comment = new string('a', TransactionReview.CommentMaxLength);
+
+        var review = TransactionReview.Create(
+            Guid.NewGuid(),
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            comment: comment);
+
+        Assert.Equal(comment, review.Comment);
+    }
+
+    [Fact]
+    public void Create_WithOverlongComment_Throws()
+    {
+        var comment = new string('a', TransactionReview.CommentMaxLength + 1);
+        var exception = Assert.Throws<ArgumentException>(() => TransactionReview.Create(
+            Guid.NewGuid(),
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            comment: comment));
+
+        Assert.Equal("comment", exception.ParamName);
+    }
+
+    [Fact]
+    public void Create_WithOverlongCommentSurroundedByWhitespace_TrimsBeforeLengthCheck()
+    {
+        var comment = $"  {new string('a', TransactionReview.CommentMaxLength)}  ";
+
+        var review = TransactionReview.Create(
+            Guid.NewGuid(),
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            comment: comment);
+
+        Assert.Equal(new string('a', TransactionReview.CommentMaxLength), review.Comment);
+    }
 }

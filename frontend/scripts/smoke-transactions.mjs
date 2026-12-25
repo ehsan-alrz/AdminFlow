@@ -31,6 +31,14 @@ function reviewHistoryRows(html) {
   );
 }
 
+function reviewHistoryComments(html) {
+  return [
+    ...html.matchAll(
+      /<p\b[^>]*data-testid="review-history-comment"[^>]*>[\s\S]*?<\/p>/g,
+    ),
+  ].map((match) => match[0]);
+}
+
 async function signIn(candidateEmail, candidatePassword) {
   const response = await fetch(`${app}/api/auth/login`, {
     method: "POST",
@@ -212,10 +220,11 @@ if (createdBody) {
     listed ? `keys=${Object.keys(listed).join("|")}` : "-",
   );
   check(
-    "list rows include workflow assignment fields without review history",
+    "list rows include workflow assignment fields without comments or review history",
     listed?.currentStep === "SystemAdminApproval" &&
       listed?.assignedRole === "SystemAdmin" &&
       listed?.assignedDepartmentId === null &&
+      !("comment" in listed) &&
       !("reviewHistory" in listed),
     listed ? `keys=${Object.keys(listed).join("|")}` : "-",
   );
@@ -304,6 +313,7 @@ if (createdBody) {
       approvedBody?.reviewHistory?.length === 1 &&
       approvedBody.reviewHistory[0].step === "SystemAdminApproval" &&
       approvedBody.reviewHistory[0].decision === "Approved" &&
+      approvedBody.reviewHistory[0].comment === null &&
       approvedBody.reviewHistory[0].reviewerUserId === me?.id &&
       typeof approvedBody.reviewHistory[0].reviewedAtUtc === "string" &&
       approvedBody.reviewHistory[0].reviewedAtUtc.endsWith("Z"),
@@ -378,6 +388,7 @@ if (createdBody) {
         rejectedBody?.reviewHistory?.length === 1 &&
         rejectedBody.reviewHistory[0].step === "SystemAdminApproval" &&
         rejectedBody.reviewHistory[0].decision === "Rejected" &&
+        rejectedBody.reviewHistory[0].comment === null &&
         rejectedBody.reviewHistory[0].reviewerUserId === me?.id &&
         rejectedBody.reviewHistory[0].reviewedAtUtc.endsWith("Z"),
       `status=${reject.status}, body=${rejectedBody?.status ?? "-"}`,
@@ -526,12 +537,18 @@ if (
     return { response, body: response.status === 201 ? await response.json() : null };
   }
 
-  async function reviewWith(sessionCookie, id, action) {
-    const response = await fetch(`${app}/api/transactions/${id}/${action}`, {
+  async function reviewWith(sessionCookie, id, action, comment) {
+    const init = {
       method: "POST",
       headers: { cookie: sessionCookie },
-    });
-    return { response, body: response.ok ? await response.json() : null };
+    };
+    if (comment !== undefined) {
+      init.headers["content-type"] = "application/json";
+      init.body = JSON.stringify({ comment });
+    }
+    const response = await fetch(`${app}/api/transactions/${id}/${action}`, init);
+    const body = await response.json().catch(() => null);
+    return { response, body };
   }
 
   const chainSubject = `SMK chain ${chainSuffix}`;
@@ -569,6 +586,17 @@ if (
         managerAtManager.html.includes('data-testid="review-history-empty"'),
       `status=${managerAtManager.response.status}`,
     );
+    check(
+      "manager detail page renders an optional comment field capped at 1000 characters",
+      managerAtManager.response.ok &&
+        managerAtManager.html.includes('data-testid="review-comment"') &&
+        /<textarea\b[^>]*data-testid="review-comment"[^>]*maxlength="1000"/i.test(
+          managerAtManager.html,
+        ) &&
+        managerAtManager.html.includes('for="review-comment"') &&
+        !managerAtManager.html.includes('data-testid="review-history-comment"'),
+      `status=${managerAtManager.response.status}`,
+    );
 
     const adminAtManager = await detailPage(cookie, chainTx.id);
     check(
@@ -590,14 +618,21 @@ if (
       `status=${adminEarly.response.status}`,
     );
 
+    const managerComment =
+      `  Looks good <b>from manager</b>\nProceed with admin review (${chainSuffix}).  `;
+    const managerTrimmedComment =
+      `Looks good <b>from manager</b>\nProceed with admin review (${chainSuffix}).`;
+    const managerCommentHtml =
+      `Looks good &lt;b&gt;from manager&lt;/b&gt;\nProceed with admin review (${chainSuffix}).`;
     const managerApprove = await reviewWith(
       chainManagerSession.cookie,
       chainTx.id,
       "approve",
+      managerComment,
     );
     const managerApproved = managerApprove.body;
     check(
-      "manager approval advances to system admin approval and stays submitted",
+      "manager approval with comment advances to system admin approval and stays submitted",
       managerApprove.response.status === 200 &&
         managerApproved?.status === "Submitted" &&
         managerApproved?.currentStep === "SystemAdminApproval" &&
@@ -606,6 +641,7 @@ if (
         managerApproved?.reviewHistory?.length === 1 &&
         managerApproved.reviewHistory[0].step === "DepartmentManagerReview" &&
         managerApproved.reviewHistory[0].decision === "Approved" &&
+        managerApproved.reviewHistory[0].comment === managerTrimmedComment &&
         managerApproved.reviewHistory[0].reviewerUserId === chainManagerSession.user.id &&
         managerApproved.reviewHistory[0].reviewedAtUtc.endsWith("Z"),
       `status=${managerApprove.response.status}, step=${managerApproved?.currentStep ?? "-"}`,
@@ -621,6 +657,13 @@ if (
           "Approved" &&
         workflowStepState(managerAfter.html, "SystemAdminApproval") === "current" &&
         reviewHistoryRows(managerAfter.html).length === 1 &&
+        reviewHistoryComments(managerAfter.html).length === 1 &&
+        reviewHistoryComments(managerAfter.html).some(
+          (comment) =>
+            comment.includes("whitespace-pre-wrap") &&
+            comment.includes(managerCommentHtml) &&
+            !comment.includes("<b>from manager</b>"),
+        ) &&
         !managerAfter.html.includes('data-testid="approve-button"') &&
         !managerAfter.html.includes('data-testid="reject-button"'),
       `status=${managerAfter.response.status}`,
@@ -642,7 +685,7 @@ if (
     const adminFinal = await reviewWith(cookie, chainTx.id, "approve");
     const adminFinalBody = adminFinal.body;
     check(
-      "system admin final approval completes the chain with ordered review history",
+      "system admin final approval without a comment completes the ordered chain",
       adminFinal.response.status === 200 &&
         adminFinalBody?.status === "Approved" &&
         adminFinalBody?.currentStep === null &&
@@ -651,9 +694,11 @@ if (
         adminFinalBody?.reviewHistory?.length === 2 &&
         adminFinalBody.reviewHistory[0].step === "DepartmentManagerReview" &&
         adminFinalBody.reviewHistory[0].decision === "Approved" &&
+        adminFinalBody.reviewHistory[0].comment === managerTrimmedComment &&
         adminFinalBody.reviewHistory[0].reviewerUserId === chainManagerSession.user.id &&
         adminFinalBody.reviewHistory[1].step === "SystemAdminApproval" &&
         adminFinalBody.reviewHistory[1].decision === "Approved" &&
+        adminFinalBody.reviewHistory[1].comment === null &&
         adminFinalBody.reviewHistory[1].reviewerUserId === me?.id &&
         adminFinalBody.reviewHistory.every((review) => review.reviewedAtUtc.endsWith("Z")),
       `status=${adminFinal.response.status}, body=${adminFinalBody?.status ?? "-"}`,
@@ -669,6 +714,8 @@ if (
         workflowStepState(finalPage.html, "SystemAdminApproval") === "done" &&
         workflowStepDecision(finalPage.html, "SystemAdminApproval") === "Approved" &&
         reviewHistoryRows(finalPage.html).length === 2 &&
+        reviewHistoryComments(finalPage.html).length === 1 &&
+        reviewHistoryComments(finalPage.html)[0].includes(managerCommentHtml) &&
         finalPage.html.includes("You") &&
         /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/.test(finalPage.html) &&
         !finalPage.html.includes('data-testid="approve-button"') &&
@@ -685,10 +732,54 @@ if (
         workflowStepState(creatorPage.html, "DepartmentManagerReview") === "done" &&
         workflowStepState(creatorPage.html, "SystemAdminApproval") === "done" &&
         reviewHistoryRows(creatorPage.html).length === 2 &&
+        reviewHistoryComments(creatorPage.html).length === 1 &&
+        creatorPage.html.includes(managerCommentHtml) &&
         !creatorPage.html.includes('data-testid="approve-button"') &&
         !creatorPage.html.includes('data-testid="reject-button"'),
       `status=${creatorPage.response.status}`,
     );
+
+    const overflowCreated = await createChainTransaction(
+      chainEmployeeSession.cookie,
+      `SMK chain overflow ${chainSuffix}`,
+    );
+    const overflowTx = overflowCreated.body;
+    if (overflowTx?.id) {
+      const overflowApproval = await reviewWith(
+        chainManagerSession.cookie,
+        overflowTx.id,
+        "approve",
+        "x".repeat(1001),
+      );
+      check(
+        "approve with an overlong comment returns 400",
+        overflowApproval.response.status === 400 &&
+          (overflowApproval.body?.message ?? "").includes("1000"),
+        `status=${overflowApproval.response.status}`,
+      );
+
+      const overflowDetailResponse = await fetch(
+        `${app}/api/transactions/${overflowTx.id}`,
+        { headers: { cookie: chainManagerSession.cookie } },
+      );
+      const overflowDetail = overflowDetailResponse.ok
+        ? await overflowDetailResponse.json()
+        : null;
+      check(
+        "overlong comment is rejected without saving a review",
+        overflowDetailResponse.status === 200 &&
+          overflowDetail?.status === "Submitted" &&
+          overflowDetail?.currentStep === "DepartmentManagerReview" &&
+          overflowDetail?.reviewHistory?.length === 0,
+        `status=${overflowDetailResponse.status}`,
+      );
+    } else {
+      check(
+        "overflow transaction is ready for comment validation",
+        false,
+        `status=${overflowCreated.response.status}`,
+      );
+    }
   }
 
   const rejectManagerCreated = await createChainTransaction(
@@ -716,13 +807,16 @@ if (
       `status=${beforeReject.response.status}`,
     );
 
+    const managerRejectComment = `  Missing receipt (${chainSuffix}).  `;
+    const managerRejectTrimmedComment = `Missing receipt (${chainSuffix}).`;
     const managerReject = await reviewWith(
       chainManagerSession.cookie,
       rejectManagerTx.id,
       "reject",
+      managerRejectComment,
     );
     check(
-      "manager rejection ends the workflow at the manager step",
+      "manager rejection with comment ends the workflow at the manager step",
       managerReject.response.status === 200 &&
         managerReject.body?.status === "Rejected" &&
         managerReject.body?.currentStep === null &&
@@ -731,6 +825,7 @@ if (
         managerReject.body?.reviewHistory?.length === 1 &&
         managerReject.body.reviewHistory[0].step === "DepartmentManagerReview" &&
         managerReject.body.reviewHistory[0].decision === "Rejected" &&
+        managerReject.body.reviewHistory[0].comment === managerRejectTrimmedComment &&
         managerReject.body.reviewHistory[0].reviewerUserId ===
           chainManagerSession.user.id,
       `status=${managerReject.response.status}, body=${managerReject.body?.status ?? "-"}`,
@@ -755,6 +850,8 @@ if (
         workflowStepState(rejectedAtManagerPage.html, "SystemAdminApproval") ===
           "skipped" &&
         reviewHistoryRows(rejectedAtManagerPage.html).length === 1 &&
+        reviewHistoryComments(rejectedAtManagerPage.html).length === 1 &&
+        rejectedAtManagerPage.html.includes(managerRejectTrimmedComment) &&
         !rejectedAtManagerPage.html.includes('data-testid="approve-button"') &&
         !rejectedAtManagerPage.html.includes('data-testid="reject-button"'),
       `status=${rejectedAtManagerPage.response.status}`,
@@ -774,6 +871,8 @@ if (
         workflowStepState(rejectedAtManagerAdminPage.html, "SystemAdminApproval") ===
           "skipped" &&
         reviewHistoryRows(rejectedAtManagerAdminPage.html).length === 1 &&
+        reviewHistoryComments(rejectedAtManagerAdminPage.html).length === 1 &&
+        rejectedAtManagerAdminPage.html.includes(managerRejectTrimmedComment) &&
         !rejectedAtManagerAdminPage.html.includes('data-testid="approve-button"') &&
         !rejectedAtManagerAdminPage.html.includes('data-testid="reject-button"'),
       `status=${rejectedAtManagerAdminPage.response.status}`,
@@ -829,10 +928,12 @@ if (
         adminReject.body?.reviewHistory?.length === 2 &&
         adminReject.body.reviewHistory[0].step === "DepartmentManagerReview" &&
         adminReject.body.reviewHistory[0].decision === "Approved" &&
+        adminReject.body.reviewHistory[0].comment === null &&
         adminReject.body.reviewHistory[0].reviewerUserId ===
           chainManagerSession.user.id &&
         adminReject.body.reviewHistory[1].step === "SystemAdminApproval" &&
         adminReject.body.reviewHistory[1].decision === "Rejected" &&
+        adminReject.body.reviewHistory[1].comment === null &&
         adminReject.body.reviewHistory[1].reviewerUserId === me?.id,
       `status=${adminReject.response.status}, body=${adminReject.body?.status ?? "-"}`,
     );
@@ -849,6 +950,8 @@ if (
         workflowStepDecision(adminRejectPage.html, "SystemAdminApproval") ===
           "Rejected" &&
         reviewHistoryRows(adminRejectPage.html).length === 2 &&
+        reviewHistoryComments(adminRejectPage.html).length === 0 &&
+        !adminRejectPage.html.includes('data-testid="review-history-comment"') &&
         !adminRejectPage.html.includes('data-testid="approve-button"') &&
         !adminRejectPage.html.includes('data-testid="reject-button"'),
       `status=${adminRejectPage.response.status}`,
