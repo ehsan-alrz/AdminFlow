@@ -13,6 +13,12 @@ public class Transaction : Entity
     public Guid CreatedByUserId { get; private set; }
     public Guid? DepartmentId { get; private set; }
 
+    /// <summary>
+    /// The fixed approval step currently awaiting a reviewer, or null once the
+    /// transaction is approved or rejected.
+    /// </summary>
+    public TransactionWorkflowStep? CurrentStep { get; private set; }
+
     /// <summary>Database rowversion, used as the optimistic concurrency token.</summary>
     public byte[] RowVersion { get; private set; } = [];
 
@@ -44,23 +50,60 @@ public class Transaction : Entity
             Body = body.Trim(),
             Status = TransactionStatus.Submitted,
             CreatedByUserId = createdByUserId,
-            DepartmentId = departmentId
+            DepartmentId = departmentId,
+            CurrentStep = departmentId is null
+                ? TransactionWorkflowStep.SystemAdminApproval
+                : TransactionWorkflowStep.DepartmentManagerReview
         };
     }
 
-    /// <summary>Moves a submitted transaction to <see cref="TransactionStatus.Approved"/>.</summary>
-    public void Approve() => TransitionTo(TransactionStatus.Approved);
+    /// <summary>
+    /// Approves the current workflow step. The department-manager step advances a
+    /// submitted transaction to the system-admin step; approving the system-admin
+    /// step marks the transaction <see cref="TransactionStatus.Approved"/>.
+    /// </summary>
+    public TransactionReview Approve(Guid reviewerUserId)
+    {
+        var review = RecordDecision(reviewerUserId, TransactionReviewDecision.Approved);
 
-    /// <summary>Moves a submitted transaction to <see cref="TransactionStatus.Rejected"/>.</summary>
-    public void Reject() => TransitionTo(TransactionStatus.Rejected);
+        if (CurrentStep == TransactionWorkflowStep.DepartmentManagerReview)
+        {
+            CurrentStep = TransactionWorkflowStep.SystemAdminApproval;
+        }
+        else
+        {
+            Status = TransactionStatus.Approved;
+            CurrentStep = null;
+        }
 
-    private void TransitionTo(TransactionStatus target)
+        Touch();
+        return review;
+    }
+
+    /// <summary>
+    /// Rejects the transaction at its current step, ending the workflow.
+    /// </summary>
+    public TransactionReview Reject(Guid reviewerUserId)
+    {
+        var review = RecordDecision(reviewerUserId, TransactionReviewDecision.Rejected);
+
+        Status = TransactionStatus.Rejected;
+        CurrentStep = null;
+        Touch();
+        return review;
+    }
+
+    private TransactionReview RecordDecision(
+        Guid reviewerUserId, TransactionReviewDecision decision)
     {
         if (Status != TransactionStatus.Submitted)
             throw new InvalidOperationException(
                 $"Only submitted transactions can be reviewed; this one is already {Status}.");
 
-        Status = target;
-        Touch();
+        if (CurrentStep is not { } step)
+            throw new InvalidOperationException(
+                "Submitted transaction has no current workflow step.");
+
+        return TransactionReview.Create(Id, step, decision, reviewerUserId);
     }
 }

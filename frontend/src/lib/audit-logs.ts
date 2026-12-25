@@ -33,6 +33,7 @@ export const AUDIT_ACTIONS = [
   "department.activated",
   "department.deactivated",
   "transaction.created",
+  "transaction.step-approved",
   "transaction.approved",
   "transaction.rejected",
 ] as const;

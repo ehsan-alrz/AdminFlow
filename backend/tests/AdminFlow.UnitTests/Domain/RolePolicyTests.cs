@@ -44,6 +44,15 @@ public class RolePolicyTests
     }
 
     [Fact]
+    public void EffectiveScope_WithSystemAdminAndDepartmentManager_ForApprove_ReturnsAll()
+    {
+        var scope = RolePolicy.GetEffectiveScope(
+            [Roles.DepartmentManager, Roles.SystemAdmin], Permissions.TransactionsApprove);
+
+        Assert.Equal(AccessScope.All, scope);
+    }
+
+    [Fact]
     public void EffectiveScope_WithoutPermission_ReturnsNull()
     {
         var scope = RolePolicy.GetEffectiveScope([Roles.Employee], Permissions.UsersManage);

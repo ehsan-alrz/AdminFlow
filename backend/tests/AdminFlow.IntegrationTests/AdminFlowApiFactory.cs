@@ -197,4 +197,38 @@ public sealed class AdminFlowApiFactory : WebApplicationFactory<Program>
         await db.SaveChangesAsync();
         return transaction.Id;
     }
+
+    /// <summary>
+    /// Seeds a completed row the way a pre-Task #15 database looks after the
+    /// migration: no pending step and no review-history records.
+    /// </summary>
+    public async Task<Guid> SeedCompletedTransactionAsync(
+        Guid createdByUserId,
+        Guid? departmentId = null,
+        bool rejected = false,
+        string subject = "Seeded completed transaction")
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var transaction = Domain.Transactions.Transaction.Create(
+            subject, "Seeded through the test factory.", createdByUserId, departmentId);
+
+        if (rejected)
+        {
+            transaction.Reject(Guid.NewGuid());
+        }
+        else
+        {
+            if (departmentId is not null)
+            {
+                transaction.Approve(Guid.NewGuid());
+            }
+
+            transaction.Approve(Guid.NewGuid());
+        }
+
+        db.Transactions.Add(transaction);
+        await db.SaveChangesAsync();
+        return transaction.Id;
+    }
 }

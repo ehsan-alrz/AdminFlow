@@ -16,6 +16,10 @@ public interface ITransactionService
         TransactionRequester requester,
         CancellationToken ct = default);
 
+    Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetInboxAsync(
+        TransactionRequester requester,
+        CancellationToken ct = default);
+
     Task<TransactionResult<TransactionDto>> SetStatusAsync(
         Guid id,
         bool approve,

@@ -12,6 +12,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<Department> Departments => Set<Department>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<TransactionReview> TransactionReviews => Set<TransactionReview>();
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

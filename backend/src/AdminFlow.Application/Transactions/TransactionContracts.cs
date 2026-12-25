@@ -1,4 +1,12 @@
+using AdminFlow.Domain.Transactions;
+
 namespace AdminFlow.Application.Transactions;
+
+public record TransactionReviewDto(
+    string Step,
+    string Decision,
+    Guid ReviewerUserId,
+    DateTime ReviewedAtUtc);
 
 public record TransactionDto(
     Guid Id,
@@ -7,10 +15,15 @@ public record TransactionDto(
     string Status,
     Guid CreatedByUserId,
     Guid? DepartmentId,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string? CurrentStep,
+    string? AssignedRole,
+    Guid? AssignedDepartmentId,
+    IReadOnlyList<TransactionReviewDto> ReviewHistory);
 
 /// <summary>
-/// List projection: everything the list screen needs, without the full body.
+/// List projection: everything the list screen needs, without the full body
+/// or review history.
 /// </summary>
 public record TransactionSummaryDto(
     Guid Id,
@@ -18,7 +31,10 @@ public record TransactionSummaryDto(
     string Status,
     Guid CreatedByUserId,
     Guid? DepartmentId,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string? CurrentStep,
+    string? AssignedRole,
+    Guid? AssignedDepartmentId);
 
 public record CreateTransactionRequest(string Subject, string Body);
 
@@ -28,6 +44,12 @@ public record CreateTransactionRequest(string Subject, string Body);
 /// (a department-scoped caller also sees their own older records).
 /// </summary>
 public record TransactionFilter(Guid? CreatedByUserId, Guid? DepartmentId);
+
+/// <summary>
+/// Server-side inbox filter: only pending transactions currently assigned to a
+/// specific workflow step (and department, for the department-manager step).
+/// </summary>
+public record TransactionInboxFilter(TransactionWorkflowStep Step, Guid? DepartmentId);
 
 /// <summary>
 /// The authenticated caller, resolved from the session by the API layer.

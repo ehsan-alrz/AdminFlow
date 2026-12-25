@@ -28,6 +28,12 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
         builder.Property(t => t.CreatedByUserId)
             .IsRequired();
 
+        builder.Property(t => t.DepartmentId);
+
+        builder.Property(t => t.CurrentStep)
+            .HasConversion<string>()
+            .HasMaxLength(TransactionReview.StepMaxLength);
+
         builder.Property(t => t.RowVersion)
             .IsRowVersion();
 

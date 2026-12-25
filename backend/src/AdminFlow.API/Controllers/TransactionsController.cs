@@ -35,6 +35,26 @@ public class TransactionsController(
         };
     }
 
+    [HttpGet("inbox")]
+    [RequirePermission(Permissions.TransactionsApprove)]
+    public async Task<IActionResult> GetInbox(CancellationToken ct)
+    {
+        var requester = await ResolveRequesterAsync(ct);
+        if (requester is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await transactionService.GetInboxAsync(requester, ct);
+
+        return result.Error switch
+        {
+            TransactionError.None => Ok(result.Value),
+            TransactionError.Forbidden => ForbiddenResponse(result.Messages),
+            _ => BadRequest(new { message = FirstMessage(result.Messages) })
+        };
+    }
+
     [HttpGet("{id:guid}")]
     [RequirePermission(Permissions.TransactionsRead)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)

@@ -24,6 +24,11 @@ export default async function Home() {
                 Transactions
               </Link>
             )}
+            {user.permissions.includes("transactions.approve") && (
+              <Link href="/approvals" className="text-sm text-blue-600 hover:underline">
+                Approvals
+              </Link>
+            )}
             {user.permissions.includes("transactions.create") && (
               <Link
                 href="/transactions/new"

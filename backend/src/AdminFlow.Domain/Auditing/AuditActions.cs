@@ -13,6 +13,7 @@ public static class AuditActions
     public const string DepartmentDeactivated = "department.deactivated";
 
     public const string TransactionCreated = "transaction.created";
+    public const string TransactionStepApproved = "transaction.step-approved";
     public const string TransactionApproved = "transaction.approved";
     public const string TransactionRejected = "transaction.rejected";
 }

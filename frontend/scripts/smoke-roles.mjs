@@ -55,6 +55,23 @@ async function page(cookie, path) {
   return { response, html: response.ok ? await response.text() : "" };
 }
 
+function workflowStepTag(html, step) {
+  const pattern = new RegExp(
+    `<li\\b[^>]*data-testid="workflow-step"[^>]*data-step="${step}"[^>]*>`,
+  );
+  return html.match(pattern)?.[0] ?? "";
+}
+
+function workflowStepState(html, step) {
+  return workflowStepTag(html, step).match(/\bdata-state="([^"]*)"/)?.[1] ?? null;
+}
+
+function reviewHistoryRows(html) {
+  return [...html.matchAll(/<li\b[^>]*data-testid="review-history-row"[^>]*>/g)].map(
+    (match) => match[0],
+  );
+}
+
 const admin = await login(email, password);
 check("admin login succeeds", Boolean(admin));
 if (!admin) process.exit(1);
@@ -218,25 +235,116 @@ if (deptABody && deptBBody && employee && managerA && managerB) {
         `status=${managerAEmployeePage.response.status}`,
       );
 
+      const adminApprovesAtManagerStep = await api(
+        admin.cookie,
+        `/api/transactions/${employeeTx.id}/approve`,
+        { method: "POST" },
+      );
+      check(
+        "system admin cannot approve at the department manager step",
+        adminApprovesAtManagerStep.response.status === 403,
+        `status=${adminApprovesAtManagerStep.response.status}`,
+      );
+
       const managerAApprove = await api(
         managerASession.cookie,
         `/api/transactions/${employeeTx.id}/approve`,
         { method: "POST" },
       );
       check(
-        "manager A approves the employee transaction",
-        managerAApprove.response.status === 200 && managerAApprove.body?.status === "Approved",
-        `status=${managerAApprove.response.status}, body=${managerAApprove.body?.status ?? "-"}`,
+        "manager A approval advances the transaction to system admin approval",
+        managerAApprove.response.status === 200 &&
+          managerAApprove.body?.status === "Submitted" &&
+          managerAApprove.body?.currentStep === "SystemAdminApproval" &&
+          managerAApprove.body?.assignedRole === "SystemAdmin" &&
+          managerAApprove.body?.assignedDepartmentId === null &&
+          managerAApprove.body?.reviewHistory?.length === 1 &&
+          managerAApprove.body.reviewHistory[0].step === "DepartmentManagerReview" &&
+          managerAApprove.body.reviewHistory[0].decision === "Approved" &&
+          managerAApprove.body.reviewHistory[0].reviewerUserId === managerASession.user.id &&
+          typeof managerAApprove.body.reviewHistory[0].reviewedAtUtc === "string" &&
+          managerAApprove.body.reviewHistory[0].reviewedAtUtc.endsWith("Z"),
+        `status=${managerAApprove.response.status}, body=${managerAApprove.body?.status ?? "-"}/${managerAApprove.body?.currentStep ?? "-"}`,
       );
 
-      const approvedPage = await page(
+      const intermediatePage = await page(
         managerASession.cookie,
         `/transactions/${employeeTx.id}`,
       );
       check(
-        "approved transaction hides the review actions",
+        "manager A page after manager approval shows progress, history and no review actions",
+        intermediatePage.response.ok &&
+          /data-testid="transaction-status"[^>]*>Submitted</.test(intermediatePage.html) &&
+          workflowStepState(intermediatePage.html, "DepartmentManagerReview") === "done" &&
+          workflowStepState(intermediatePage.html, "SystemAdminApproval") === "current" &&
+          reviewHistoryRows(intermediatePage.html).length === 1 &&
+          intermediatePage.html.includes('data-step="DepartmentManagerReview"') &&
+          intermediatePage.html.includes('data-decision="Approved"') &&
+          !intermediatePage.html.includes('data-testid="approve-button"') &&
+          !intermediatePage.html.includes('data-testid="reject-button"'),
+        `status=${intermediatePage.response.status}`,
+      );
+
+      const managerAApprovesAtAdminStep = await api(
+        managerASession.cookie,
+        `/api/transactions/${employeeTx.id}/approve`,
+        { method: "POST" },
+      );
+      check(
+        "manager A cannot approve the system admin step",
+        managerAApprovesAtAdminStep.response.status === 403,
+        `status=${managerAApprovesAtAdminStep.response.status}`,
+      );
+
+      const adminIntermediatePage = await page(
+        admin.cookie,
+        `/transactions/${employeeTx.id}`,
+      );
+      check(
+        "system admin detail page offers review actions at the admin step",
+        adminIntermediatePage.response.ok &&
+          workflowStepState(adminIntermediatePage.html, "DepartmentManagerReview") === "done" &&
+          workflowStepState(adminIntermediatePage.html, "SystemAdminApproval") === "current" &&
+          adminIntermediatePage.html.includes('data-testid="approve-button"') &&
+          adminIntermediatePage.html.includes('data-testid="reject-button"') &&
+          adminIntermediatePage.html.includes('data-role="SystemAdmin"'),
+        `status=${adminIntermediatePage.response.status}`,
+      );
+
+      const adminApprove = await api(
+        admin.cookie,
+        `/api/transactions/${employeeTx.id}/approve`,
+        { method: "POST" },
+      );
+      check(
+        "system admin final approval completes the two-step chain",
+        adminApprove.response.status === 200 &&
+          adminApprove.body?.status === "Approved" &&
+          adminApprove.body?.currentStep === null &&
+          adminApprove.body?.assignedRole === null &&
+          adminApprove.body?.assignedDepartmentId === null &&
+          adminApprove.body?.reviewHistory?.length === 2 &&
+          adminApprove.body.reviewHistory[0].step === "DepartmentManagerReview" &&
+          adminApprove.body.reviewHistory[0].decision === "Approved" &&
+          adminApprove.body.reviewHistory[0].reviewerUserId === managerASession.user.id &&
+          adminApprove.body.reviewHistory[1].step === "SystemAdminApproval" &&
+          adminApprove.body.reviewHistory[1].decision === "Approved" &&
+          adminApprove.body.reviewHistory[1].reviewerUserId === admin.user.id,
+        `status=${adminApprove.response.status}, body=${adminApprove.body?.status ?? "-"}`,
+      );
+
+      const approvedPage = await page(
+        admin.cookie,
+        `/transactions/${employeeTx.id}`,
+      );
+      check(
+        "approved transaction renders both completed steps, history and no review actions",
         approvedPage.response.ok &&
           /data-testid="transaction-status"[^>]*>Approved</.test(approvedPage.html) &&
+          workflowStepState(approvedPage.html, "DepartmentManagerReview") === "done" &&
+          workflowStepState(approvedPage.html, "SystemAdminApproval") === "done" &&
+          reviewHistoryRows(approvedPage.html).length === 2 &&
+          approvedPage.html.includes('data-role="SystemAdmin"') === false &&
           !approvedPage.html.includes('data-testid="approve-button"'),
         `status=${approvedPage.response.status}`,
       );

@@ -1,8 +1,10 @@
+using System.Text.RegularExpressions;
 using AdminFlow.Application.Transactions;
 using AdminFlow.Domain.Common;
 using AdminFlow.Domain.Transactions;
 using AdminFlow.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace AdminFlow.UnitTests.Infrastructure;
@@ -105,12 +107,12 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Update_PersistsTheReviewedStatus()
+    public async Task Update_PersistsTheCompletedStatusAndClearsTheStep()
     {
         var transaction = New("Review me", Guid.NewGuid(), null, Moment(1));
         await AddAsync(transaction);
 
-        transaction.Approve();
+        transaction.Approve(Guid.NewGuid());
         _repository.Update(transaction);
         await _repository.SaveChangesAsync();
         _context.ChangeTracker.Clear();
@@ -119,7 +121,259 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
 
         Assert.NotNull(reloaded);
         Assert.Equal(TransactionStatus.Approved, reloaded!.Status);
+        Assert.Null(reloaded.CurrentStep);
         Assert.NotNull(reloaded.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public async Task Update_PersistsTheIntermediateStepAndReviewTogether()
+    {
+        var managerId = Guid.NewGuid();
+        var transaction = New("Team request", Guid.NewGuid(), _departmentId, Moment(1));
+        await AddAsync(transaction);
+
+        var review = transaction.Approve(managerId);
+        _repository.Update(transaction);
+        _repository.AddReview(review);
+        await _repository.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var reloaded = await _repository.FindAsync(transaction.Id);
+        var history = await _repository.GetReviewsAsync(transaction.Id);
+
+        Assert.NotNull(reloaded);
+        Assert.Equal(TransactionStatus.Submitted, reloaded!.Status);
+        Assert.Equal(TransactionWorkflowStep.SystemAdminApproval, reloaded.CurrentStep);
+        var saved = Assert.Single(history);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, saved.Step);
+        Assert.Equal(TransactionReviewDecision.Approved, saved.Decision);
+        Assert.Equal(managerId, saved.ReviewerUserId);
+        Assert.Equal(transaction.Id, saved.TransactionId);
+    }
+
+    [Fact]
+    public async Task AddReview_PersistsHistoryOrderedByReviewedAtUtc()
+    {
+        var transaction = New("History order", Guid.NewGuid(), _departmentId, Moment(1));
+        await AddAsync(transaction);
+        var managerReview = TransactionReview.Create(
+            transaction.Id,
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            Moment(2));
+        var adminReview = TransactionReview.Create(
+            transaction.Id,
+            TransactionWorkflowStep.SystemAdminApproval,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            Moment(3));
+
+        // Insertion order must not decide display order.
+        _repository.AddReview(adminReview);
+        _repository.AddReview(managerReview);
+        await _repository.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var history = await _repository.GetReviewsAsync(transaction.Id);
+
+        Assert.Equal(2, history.Count);
+        Assert.Equal(managerReview.Id, history[0].Id);
+        Assert.Equal(TransactionWorkflowStep.DepartmentManagerReview, history[0].Step);
+        Assert.Equal(adminReview.Id, history[1].Id);
+        Assert.Equal(TransactionWorkflowStep.SystemAdminApproval, history[1].Step);
+        Assert.Equal(TransactionReviewDecision.Approved, history[1].Decision);
+    }
+
+    [Fact]
+    public async Task GetReviewsAsync_ReturnsOnlyTheRequestedTransactionsHistory()
+    {
+        var first = New("First", Guid.NewGuid(), _departmentId, Moment(1));
+        var second = New("Second", Guid.NewGuid(), _departmentId, Moment(2));
+        await AddAsync(first, second);
+        _repository.AddReview(TransactionReview.Create(
+            first.Id,
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Approved,
+            Guid.NewGuid(),
+            Moment(2)));
+        _repository.AddReview(TransactionReview.Create(
+            second.Id,
+            TransactionWorkflowStep.DepartmentManagerReview,
+            TransactionReviewDecision.Rejected,
+            Guid.NewGuid(),
+            Moment(3)));
+        await _repository.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var history = await _repository.GetReviewsAsync(first.Id);
+
+        Assert.Equal(TransactionReviewDecision.Approved, Assert.Single(history).Decision);
+    }
+
+    [Fact]
+    public async Task GetInboxAsync_ForManager_ReturnsOnlyDepartmentManagerStepInThatDepartment()
+    {
+        var pendingOlder = New("Pending older", Guid.NewGuid(), _departmentId, Moment(1));
+        var pendingNewer = New("Pending newer", Guid.NewGuid(), _departmentId, Moment(2));
+        var otherDepartment = New("Other department", Guid.NewGuid(), _otherDepartmentId, Moment(3));
+        var waitingAdmin = New("Waiting admin", Guid.NewGuid(), _departmentId, Moment(4));
+        waitingAdmin.Approve(Guid.NewGuid());
+        var completed = New("Completed", Guid.NewGuid(), _departmentId, Moment(5));
+        completed.Reject(Guid.NewGuid());
+        await AddAsync(pendingOlder, pendingNewer, otherDepartment, waitingAdmin, completed);
+        // Approvals mutate the tracked instances after AddAsync; persist those states.
+        _context.Transactions.Update(waitingAdmin);
+        _context.Transactions.Update(completed);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var rows = await _repository.GetInboxAsync(new TransactionInboxFilter(
+            TransactionWorkflowStep.DepartmentManagerReview, _departmentId));
+
+        Assert.Equal(
+            new[] { "Pending newer", "Pending older" },
+            rows.Select(row => row.Subject));
+    }
+
+    [Fact]
+    public async Task GetInboxAsync_ForSystemAdmin_ReturnsAdminStepForAnyDepartment()
+    {
+        var olderNoDepartment = New("Older no department", Guid.NewGuid(), null, Moment(1));
+        var stillWithManager = New("Still with manager", Guid.NewGuid(), _departmentId, Moment(2));
+        var newerAfterManager = New("Newer after manager", Guid.NewGuid(), _otherDepartmentId, Moment(3));
+        newerAfterManager.Approve(Guid.NewGuid());
+        var completed = New("Completed", Guid.NewGuid(), null, Moment(4));
+        completed.Approve(Guid.NewGuid());
+        await AddAsync(olderNoDepartment, stillWithManager, newerAfterManager, completed);
+        _context.Transactions.Update(newerAfterManager);
+        _context.Transactions.Update(completed);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var rows = await _repository.GetInboxAsync(new TransactionInboxFilter(
+            TransactionWorkflowStep.SystemAdminApproval, null));
+
+        Assert.Equal(
+            new[] { "Newer after manager", "Older no department" },
+            rows.Select(row => row.Subject));
+    }
+
+    [Fact]
+    public void InboxQuery_OnSqlServer_TranslatesStepAndStatusToStringPredicatesWithLimit()
+    {
+        var sqlOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer("Server=.;Database=AdminFlowModelOnly;Trusted_Connection=True;")
+            .Options;
+        using var context = new AppDbContext(sqlOptions);
+        var repository = new TransactionRepository(context);
+        var departmentId = Guid.NewGuid();
+
+        var managerSql = NormalizeSql(repository.BuildInboxQuery(new TransactionInboxFilter(
+            TransactionWorkflowStep.DepartmentManagerReview, departmentId)).ToQueryString());
+        Assert.Matches(@"\[Status\] = (N'Submitted'|@\w+)", managerSql);
+        Assert.Matches(@"\[CurrentStep\] = (N'DepartmentManagerReview'|@\w+)", managerSql);
+        Assert.Matches(@"\[DepartmentId\] = @\w+", managerSql);
+        Assert.Matches(@"ORDER BY \[CreatedAtUtc\] DESC, \[Id\]( ASC)?", managerSql);
+        Assert.DoesNotContain("[Id] DESC", managerSql);
+        AssertLimitedToFifty(managerSql);
+
+        var adminSql = NormalizeSql(repository.BuildInboxQuery(new TransactionInboxFilter(
+            TransactionWorkflowStep.SystemAdminApproval, null)).ToQueryString());
+        Assert.Matches(@"\[Status\] = (N'Submitted'|@\w+)", adminSql);
+        Assert.Matches(@"\[CurrentStep\] = (N'SystemAdminApproval'|@\w+)", adminSql);
+        Assert.DoesNotContain("[DepartmentId] =", adminSql);
+        Assert.Matches(@"ORDER BY \[CreatedAtUtc\] DESC, \[Id\]( ASC)?", adminSql);
+        Assert.DoesNotContain("[Id] DESC", adminSql);
+        AssertLimitedToFifty(adminSql);
+    }
+
+    private static void AssertLimitedToFifty(string sql)
+    {
+        // Take(50) without Skip translates to SQL Server TOP(@p) with @p declared as 50.
+        Assert.Matches(@"DECLARE @\w+ int = 50", sql);
+        Assert.Matches(@"SELECT TOP\(@\w+\)", sql);
+    }
+
+    private static string NormalizeSql(string sql)
+    {
+        var collapsed = Regex.Replace(sql, @"\s+", " ").Trim();
+        // Alias qualifiers are an EF formatting detail; assert the semantic query shape instead.
+        return Regex.Replace(collapsed, @"(""[^""]+""|\[[^\]]+\])\.", "");
+    }
+
+    [Fact]
+    public async Task GetInboxAsync_CapsTheListAtFifty()
+    {
+        var transactions = Enumerable.Range(0, 55)
+            .Select(index => New($"Row {index:00}", Guid.NewGuid(), null, Moment(index)))
+            .ToArray();
+        await AddAsync(transactions);
+
+        var rows = await _repository.GetInboxAsync(new TransactionInboxFilter(
+            TransactionWorkflowStep.SystemAdminApproval, null));
+
+        Assert.Equal(50, rows.Count);
+        Assert.Equal("Row 54", rows[0].Subject);
+        Assert.Equal("Row 05", rows[^1].Subject);
+    }
+
+    [Fact]
+    public void Model_ConfiguresWorkflowStepColumnAndReviewHistoryTable()
+    {
+        // Column types and indexes are relational metadata, so inspect the SQL Server model.
+        var sqlOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer("Server=.;Database=AdminFlowModelOnly;Trusted_Connection=True;")
+            .Options;
+        using var context = new AppDbContext(sqlOptions);
+        var model = context.GetService<IDesignTimeModel>().Model;
+
+        var transaction = model.FindEntityType(typeof(Transaction));
+        Assert.NotNull(transaction);
+        var currentStep = transaction!.FindProperty(nameof(Transaction.CurrentStep));
+        Assert.NotNull(currentStep);
+        Assert.True(currentStep!.IsNullable);
+        Assert.Equal("nvarchar(40)", currentStep.GetColumnType());
+        Assert.Equal(TransactionReview.StepMaxLength, currentStep.GetMaxLength());
+
+        var review = model.FindEntityType(typeof(TransactionReview));
+        Assert.NotNull(review);
+        Assert.Equal("TransactionReviews", review!.GetTableName());
+
+        var step = review.FindProperty(nameof(TransactionReview.Step));
+        Assert.NotNull(step);
+        Assert.False(step!.IsNullable);
+        Assert.Equal("nvarchar(40)", step.GetColumnType());
+        Assert.Equal(TransactionReview.StepMaxLength, step.GetMaxLength());
+
+        var decision = review.FindProperty(nameof(TransactionReview.Decision));
+        Assert.NotNull(decision);
+        Assert.False(decision!.IsNullable);
+        Assert.Equal("nvarchar(20)", decision.GetColumnType());
+        Assert.Equal(TransactionReview.DecisionMaxLength, decision.GetMaxLength());
+
+        var reviewedAt = review.FindProperty(nameof(TransactionReview.ReviewedAtUtc));
+        Assert.NotNull(reviewedAt);
+        Assert.False(reviewedAt!.IsNullable);
+        Assert.Equal("datetime2", reviewedAt.GetColumnType());
+        Assert.False(review.FindProperty(nameof(TransactionReview.ReviewerUserId))!.IsNullable);
+
+        var foreignKey = Assert.Single(review.GetForeignKeys());
+        Assert.Equal(
+            nameof(TransactionReview.TransactionId),
+            Assert.Single(foreignKey.Properties).Name);
+        Assert.Equal("Transactions", foreignKey.PrincipalEntityType.GetTableName());
+        Assert.Equal(DeleteBehavior.Restrict, foreignKey.DeleteBehavior);
+
+        var index = Assert.Single(review.GetIndexes());
+        Assert.Equal(
+            new[]
+            {
+                nameof(TransactionReview.TransactionId),
+                nameof(TransactionReview.ReviewedAtUtc)
+            },
+            index.Properties.Select(property => property.Name));
+        Assert.False(index.IsUnique);
     }
 
     [Fact]
@@ -134,11 +388,11 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Update_MarksOnlyStatusAndUpdatedAtAsModified()
+    public void Update_MarksOnlyWorkflowColumnsAndUpdatedAtAsModified()
     {
         var transaction = New("Review me", Guid.NewGuid(), null, Moment(1));
 
-        transaction.Approve();
+        transaction.Approve(Guid.NewGuid());
         _repository.Update(transaction);
 
         var entry = _context.Entry(transaction);
@@ -148,7 +402,9 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
             .OrderBy(name => name)
             .ToArray();
 
-        Assert.Equal(new[] { "Status", "UpdatedAtUtc" }, modified);
+        Assert.Equal(
+            new[] { "CurrentStep", "Status", "UpdatedAtUtc" },
+            modified);
     }
 
     [Fact]
@@ -171,7 +427,7 @@ public sealed class TransactionRepositoryTests : IAsyncLifetime
         competingEntry.Property(t => t.RowVersion).IsModified = true;
         await competingContext.SaveChangesAsync();
 
-        stale!.Approve();
+        stale!.Approve(Guid.NewGuid());
         _repository.Update(stale);
 
         await Assert.ThrowsAsync<ConcurrencyConflictException>(

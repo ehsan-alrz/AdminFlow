@@ -140,6 +140,10 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("CurrentStep")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<Guid?>("DepartmentId")
                         .HasColumnType("uniqueidentifier");
 
@@ -169,6 +173,38 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                     b.HasIndex("DepartmentId", "CreatedAtUtc");
 
                     b.ToTable("Transactions", (string)null);
+                });
+
+            modelBuilder.Entity("AdminFlow.Domain.Transactions.TransactionReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ReviewerUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TransactionId", "ReviewedAtUtc");
+
+                    b.ToTable("TransactionReviews", (string)null);
                 });
 
             modelBuilder.Entity("AdminFlow.Infrastructure.Identity.ApplicationRole", b =>
@@ -379,6 +415,15 @@ namespace AdminFlow.Infrastructure.Persistence.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("AdminFlow.Domain.Transactions.TransactionReview", b =>
+                {
+                    b.HasOne("AdminFlow.Domain.Transactions.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AdminFlow.Infrastructure.Identity.ApplicationUser", b =>

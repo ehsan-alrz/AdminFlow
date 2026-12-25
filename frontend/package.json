@@ -13,6 +13,7 @@
     "smoke:users": "node scripts/smoke-users.mjs",
     "smoke:user-lifecycle": "node scripts/smoke-user-lifecycle.mjs",
     "smoke:roles": "node scripts/smoke-roles.mjs",
+    "smoke:approvals": "node scripts/smoke-approvals.mjs",
     "smoke:audit-logs": "node scripts/smoke-audit-logs.mjs"
   },
   "dependencies": {

@@ -1,3 +1,10 @@
+export type TransactionReview = {
+  step: string;
+  decision: string;
+  reviewerUserId: string;
+  reviewedAtUtc: string;
+};
+
 export type TransactionSummary = {
   id: string;
   subject: string;
@@ -5,10 +12,14 @@ export type TransactionSummary = {
   createdByUserId: string;
   departmentId: string | null;
   createdAtUtc: string;
+  currentStep: string | null;
+  assignedRole: string | null;
+  assignedDepartmentId: string | null;
 };
 
 export type Transaction = TransactionSummary & {
   body: string;
+  reviewHistory: TransactionReview[];
 };
 
 export type CreateTransactionInput = {

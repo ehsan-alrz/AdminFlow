@@ -50,7 +50,7 @@ public sealed class TransactionService(
             $"Created transaction '{transaction.Subject}'.",
             ct);
 
-        return TransactionResult<TransactionDto>.Ok(Map(transaction));
+        return TransactionResult<TransactionDto>.Ok(Map(transaction, []));
     }
 
     public async Task<TransactionResult<TransactionDto>> SetStatusAsync(
@@ -75,16 +75,27 @@ public sealed class TransactionService(
                 TransactionError.NotFound, "Transaction not found.");
         }
 
+        if (transaction.Status != TransactionStatus.Submitted)
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.Conflict,
+                $"Only submitted transactions can be reviewed; this one is already {transaction.Status}.");
+        }
+
+        if (transaction.CurrentStep is not { } step ||
+            !IsAssignedToStep(step, transaction, requester, scope.Value))
+        {
+            return TransactionResult<TransactionDto>.Fail(
+                TransactionError.Forbidden,
+                "You are not assigned to review this transaction at its current step.");
+        }
+
+        TransactionReview review;
         try
         {
-            if (approve)
-            {
-                transaction.Approve();
-            }
-            else
-            {
-                transaction.Reject();
-            }
+            review = approve
+                ? transaction.Approve(requester.UserId)
+                : transaction.Reject(requester.UserId);
         }
         catch (InvalidOperationException ex)
         {
@@ -92,6 +103,7 @@ public sealed class TransactionService(
         }
 
         repository.Update(transaction);
+        repository.AddReview(review);
 
         try
         {
@@ -102,15 +114,25 @@ public sealed class TransactionService(
             return TransactionResult<TransactionDto>.Fail(TransactionError.Conflict, ex.Message);
         }
 
+        var isIntermediateApproval =
+            approve && transaction.Status == TransactionStatus.Submitted;
+        var action = isIntermediateApproval
+            ? AuditActions.TransactionStepApproved
+            : approve ? AuditActions.TransactionApproved : AuditActions.TransactionRejected;
+        var summary = isIntermediateApproval
+            ? $"Approved {review.Step} step for transaction '{transaction.Subject}'."
+            : $"{(approve ? "Approved" : "Rejected")} transaction '{transaction.Subject}'.";
+
         await audit.RecordAsync(
             new AuditActor(requester.UserId, requester.Email),
-            approve ? AuditActions.TransactionApproved : AuditActions.TransactionRejected,
+            action,
             AuditEntityTypes.Transaction,
             transaction.Id,
-            $"{(approve ? "Approved" : "Rejected")} transaction '{transaction.Subject}'.",
+            summary,
             ct);
 
-        return TransactionResult<TransactionDto>.Ok(Map(transaction));
+        var history = await repository.GetReviewsAsync(transaction.Id, ct);
+        return TransactionResult<TransactionDto>.Ok(Map(transaction, history));
     }
 
     public async Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetVisibleAsync(
@@ -139,6 +161,39 @@ public sealed class TransactionService(
             transactions.Select(MapSummary).ToList());
     }
 
+    public async Task<TransactionResult<IReadOnlyList<TransactionSummaryDto>>> GetInboxAsync(
+        TransactionRequester requester,
+        CancellationToken ct = default)
+    {
+        var scope = RolePolicy.GetEffectiveScope(requester.Roles, Permissions.TransactionsApprove);
+
+        if (scope is null)
+        {
+            return TransactionResult<IReadOnlyList<TransactionSummaryDto>>.Fail(
+                TransactionError.Forbidden, "You are not allowed to review transactions.");
+        }
+
+        TransactionInboxFilter filter;
+        switch (scope.Value)
+        {
+            case AccessScope.All:
+                filter = new TransactionInboxFilter(
+                    TransactionWorkflowStep.SystemAdminApproval, null);
+                break;
+            case AccessScope.Department when requester.DepartmentId is { } departmentId:
+                filter = new TransactionInboxFilter(
+                    TransactionWorkflowStep.DepartmentManagerReview, departmentId);
+                break;
+            default:
+                return TransactionResult<IReadOnlyList<TransactionSummaryDto>>.Ok([]);
+        }
+
+        var transactions = await repository.GetInboxAsync(filter, ct);
+
+        return TransactionResult<IReadOnlyList<TransactionSummaryDto>>.Ok(
+            transactions.Select(MapSummary).ToList());
+    }
+
     public async Task<TransactionResult<TransactionDto>> GetByIdAsync(
         Guid id,
         TransactionRequester requester,
@@ -160,7 +215,8 @@ public sealed class TransactionService(
                 TransactionError.NotFound, "Transaction not found.");
         }
 
-        return TransactionResult<TransactionDto>.Ok(Map(transaction));
+        var history = await repository.GetReviewsAsync(transaction.Id, ct);
+        return TransactionResult<TransactionDto>.Ok(Map(transaction, history));
     }
 
     private static bool IsVisible(
@@ -176,24 +232,83 @@ public sealed class TransactionService(
             _ => throw new InvalidOperationException($"Unsupported access scope '{scope}'.")
         };
 
-    private static TransactionDto Map(Transaction transaction) =>
-        new(
+    private static bool IsAssignedToStep(
+        TransactionWorkflowStep step,
+        Transaction transaction,
+        TransactionRequester requester,
+        AccessScope scope) =>
+        step switch
+        {
+            TransactionWorkflowStep.DepartmentManagerReview =>
+                scope == AccessScope.Department &&
+                requester.DepartmentId is { } departmentId &&
+                transaction.DepartmentId == departmentId,
+            TransactionWorkflowStep.SystemAdminApproval => scope == AccessScope.All,
+            _ => throw new InvalidOperationException($"Unsupported workflow step '{step}'.")
+        };
+
+    private static (string? Step, string? Role, Guid? DepartmentId) DescribeCurrentStep(
+        Transaction transaction)
+    {
+        if (transaction.Status != TransactionStatus.Submitted ||
+            transaction.CurrentStep is not { } step)
+        {
+            return (null, null, null);
+        }
+
+        return step switch
+        {
+            TransactionWorkflowStep.DepartmentManagerReview =>
+                (step.ToString(), Roles.DepartmentManager, transaction.DepartmentId),
+            TransactionWorkflowStep.SystemAdminApproval =>
+                (step.ToString(), Roles.SystemAdmin, null),
+            _ => throw new InvalidOperationException($"Unsupported workflow step '{step}'.")
+        };
+    }
+
+    private static TransactionDto Map(
+        Transaction transaction, IReadOnlyList<TransactionReview> reviews)
+    {
+        var (currentStep, assignedRole, assignedDepartmentId) =
+            DescribeCurrentStep(transaction);
+
+        return new(
             transaction.Id,
             transaction.Subject,
             transaction.Body,
             transaction.Status.ToString(),
             transaction.CreatedByUserId,
             transaction.DepartmentId,
-            AsUtc(transaction.CreatedAtUtc));
+            AsUtc(transaction.CreatedAtUtc),
+            currentStep,
+            assignedRole,
+            assignedDepartmentId,
+            reviews.Select(MapReview).ToList());
+    }
 
-    private static TransactionSummaryDto MapSummary(Transaction transaction) =>
-        new(
+    private static TransactionSummaryDto MapSummary(Transaction transaction)
+    {
+        var (currentStep, assignedRole, assignedDepartmentId) =
+            DescribeCurrentStep(transaction);
+
+        return new(
             transaction.Id,
             transaction.Subject,
             transaction.Status.ToString(),
             transaction.CreatedByUserId,
             transaction.DepartmentId,
-            AsUtc(transaction.CreatedAtUtc));
+            AsUtc(transaction.CreatedAtUtc),
+            currentStep,
+            assignedRole,
+            assignedDepartmentId);
+    }
+
+    private static TransactionReviewDto MapReview(TransactionReview review) =>
+        new(
+            review.Step.ToString(),
+            review.Decision.ToString(),
+            review.ReviewerUserId,
+            AsUtc(review.ReviewedAtUtc));
 
     /// <summary>
     /// EF materializes UTC <c>datetime2</c> values with <see cref="DateTimeKind.Unspecified"/>.
