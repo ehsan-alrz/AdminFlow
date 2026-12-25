@@ -1,0 +1,3 @@
+## Overview
+
+AdminFlow is a role-scoped administration system: employees submit transactions, department managers review those in their department, system admins manage users and departments, and auditors read broadly. A Next.js frontend calls a permission-guarded ASP.NET API, whose application services enforce RolePolicy access scopes before domain transitions and repository persistence. Authentication via ASP.NET Identity supplies roles and permissions for each request. Evidence is limited to sampled controllers, services, domain files, frontend index references, and the source index; unsampled frontend-to-API wiring is shown dashed rather than asserted.
